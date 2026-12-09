@@ -1,3 +1,225 @@
+import { useState } from "react";
+import EditorPane from "./editor/EditorPane";
+
+const INITIAL_FILES = [
+  {
+    name: "main.py",
+    language: "python",
+    content: `# Cloud IDE - Python\ndef greet(name: str) -> str:\n    return f"Hello, {name}! Welcome to Cloud IDE."\n\nif __name__ == "__main__":\n    print(greet("Developer"))\n`,
+  },
+  {
+    name: "index.js",
+    language: "javascript",
+    content: `// Cloud IDE - JavaScript\nfunction greet(name) {\n  return \`Hello, \${name}! Ready to code on fe-editor.\`;\n}\n\nconsole.log(greet("Developer"));\n`,
+  },
+  {
+    name: "app.cpp",
+    language: "cpp",
+    content: `// Cloud IDE - C++\n#include <iostream>\nusing namespace std;\n\nint main() {\n    cout << "Hello from Cloud IDE C++!" << endl;\n    return 0;\n}\n`,
+  },
+];
+
 export default function App() {
-  return <h1>Cloud IDE Platform Ready</h1>;
+  const [files, setFiles] = useState(INITIAL_FILES);
+  const [openTabNames, setOpenTabNames] = useState(["main.py", "index.js"]);
+  const [activeFileName, setActiveFileName] = useState("main.py");
+
+  const handleOpenFile = (fileName) => {
+    if (!openTabNames.includes(fileName)) {
+      setOpenTabNames((prev) => [...prev, fileName]);
+    }
+    setActiveFileName(fileName);
+  };
+
+  const handleCloseTab = (fileName) => {
+    const updated = openTabNames.filter((name) => name !== fileName);
+    setOpenTabNames(updated);
+    if (activeFileName === fileName) {
+      setActiveFileName(updated[updated.length - 1] || null);
+    }
+  };
+
+  const handleCodeChange = (fileName, newContent) => {
+    setFiles((prev) =>
+      prev.map((file) =>
+        file.name === fileName ? { ...file, content: newContent } : file
+      )
+    );
+  };
+
+  const openFiles = openTabNames
+    .map((name) => files.find((f) => f.name === name))
+    .filter(Boolean);
+
+  const activeFile = files.find((f) => f.name === activeFileName) || null;
+
+  return (
+    <div
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        height: "100vh",
+        width: "100%",
+        boxSizing: "border-box",
+        backgroundColor: "#141414",
+        color: "#e0e0e0",
+        fontFamily: "sans-serif",
+        overflow: "hidden",
+      }}
+    >
+      {/* Top Toolbar */}
+      <header
+        style={{
+          height: "44px",
+          flexShrink: 0,
+          backgroundColor: "#1f1f1f",
+          borderBottom: "1px solid #333",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          padding: "0 16px",
+          gap: "12px",
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+          <span style={{ fontWeight: "bold", fontSize: "14px", color: "#fff" }}>
+            Cloud IDE Platform
+          </span>
+          <span
+            style={{
+              fontSize: "11px",
+              padding: "2px 8px",
+              borderRadius: "10px",
+              backgroundColor: "#2d2d2d",
+              color: "#9cdcfe",
+            }}
+          >
+            fe-editor
+          </span>
+        </div>
+
+        <button
+          type="button"
+          disabled
+          title="Reserved for Week 3 time-travel replay"
+          style={{
+            padding: "6px 12px",
+            backgroundColor: "#2a2a2a",
+            color: "#777",
+            border: "1px solid #3d3d3d",
+            borderRadius: "4px",
+            fontSize: "12px",
+            fontWeight: 600,
+            cursor: "not-allowed",
+          }}
+        >
+          Replay
+        </button>
+      </header>
+
+      {/* Main Split Workspace */}
+      <div style={{ display: "flex", flex: 1, minHeight: 0, overflow: "hidden" }}>
+        {/* Left File Tree */}
+        <aside
+          style={{
+            width: "200px",
+            flexShrink: 0,
+            backgroundColor: "#181818",
+            borderRight: "1px solid #333",
+            display: "flex",
+            flexDirection: "column",
+          }}
+        >
+          <div
+            style={{
+              padding: "10px 14px",
+              fontSize: "11px",
+              fontWeight: "bold",
+              letterSpacing: "0.8px",
+              color: "#888",
+              borderBottom: "1px solid #262626",
+            }}
+          >
+            EXPLORER
+          </div>
+
+          <div style={{ padding: "8px 0" }}>
+            {files.map((file) => {
+              const isSelected = file.name === activeFileName;
+              return (
+                <div
+                  key={file.name}
+                  onClick={() => handleOpenFile(file.name)}
+                  style={{
+                    padding: "7px 14px",
+                    cursor: "pointer",
+                    fontSize: "13px",
+                    fontFamily: "monospace",
+                    backgroundColor: isSelected ? "#2a2d2e" : "transparent",
+                    color: isSelected ? "#ffffff" : "#cccccc",
+                    borderLeft: isSelected
+                      ? "2px solid #007acc"
+                      : "2px solid transparent",
+                  }}
+                >
+                  {file.name}
+                </div>
+              );
+            })}
+          </div>
+        </aside>
+
+        {/* Right Side: Editor Pane + Terminal Slot */}
+        <div
+          style={{
+            flex: 1,
+            minWidth: 0,
+            display: "flex",
+            flexDirection: "column",
+            overflow: "hidden",
+          }}
+        >
+          <div style={{ flex: 7, minHeight: 0, overflow: "hidden" }}>
+            <EditorPane
+              openFiles={openFiles}
+              activeFile={activeFile}
+              onSelectTab={setActiveFileName}
+              onCloseTab={handleCloseTab}
+              onCodeChange={handleCodeChange}
+            />
+          </div>
+
+          <div
+            style={{
+              flex: 3,
+              minHeight: "110px",
+              backgroundColor: "#111111",
+              borderTop: "2px solid #333",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              color: "#777",
+              fontFamily: "monospace",
+            }}
+          >
+            <div
+              style={{
+                border: "1px dashed #444",
+                padding: "12px 24px",
+                borderRadius: "6px",
+                textAlign: "center",
+              }}
+            >
+              <div style={{ fontSize: "14px", color: "#aaa", fontWeight: "bold" }}>
+                Terminal Slot
+              </div>
+              <div style={{ fontSize: "12px", marginTop: "4px" }}>
+                Reserved for &lt;TerminalPane /&gt; (Friday Merge)
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
 }
