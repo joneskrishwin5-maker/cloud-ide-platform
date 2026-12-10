@@ -1,0 +1,21 @@
+FROM node:20-bookworm-slim
+
+# Install Python 3 and C++ compiler (g++), then clean apt cache to keep the image small
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        python3 \
+        g++ \
+    && rm -rf /var/lib/apt/lists/*
+
+# Create a non-root user and a /workspace directory owned by that user
+RUN useradd --create-home --user-group --shell /bin/bash sandbox \
+    && mkdir -p /workspace \
+    && chown -R sandbox:sandbox /workspace
+
+WORKDIR /workspace
+
+# Switch to the non-root user so containers never run as root
+USER sandbox
+
+# Keep the container running and ready for interactive/exec sandbox use
+CMD ["sleep", "infinity"]
