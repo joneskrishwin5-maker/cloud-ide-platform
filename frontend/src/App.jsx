@@ -1,5 +1,6 @@
 import { useState } from "react";
 import EditorPane from "./editor/EditorPane";
+import TerminalPane from "./terminal/TerminalPane";
 
 const INITIAL_FILES = [
   {
@@ -23,6 +24,8 @@ export default function App() {
   const [files, setFiles] = useState(INITIAL_FILES);
   const [openTabNames, setOpenTabNames] = useState(["main.py", "index.js"]);
   const [activeFileName, setActiveFileName] = useState("main.py");
+  const [isCreatingFile, setIsCreatingFile] = useState(false);
+  const [newFileName, setNewFileName] = useState("");
 
   const handleOpenFile = (fileName) => {
     if (!openTabNames.includes(fileName)) {
@@ -46,41 +49,40 @@ export default function App() {
       )
     );
   };
-const [isCreatingFile, setIsCreatingFile] = useState(false);
-const [newFileName, setNewFileName] = useState("");
 
-const detectLanguage = (filename) => {
-  const lower = filename.toLowerCase();
-  if (lower.endsWith(".py")) return "python";
-  if (lower.endsWith(".cpp") || lower.endsWith(".cc") || lower.endsWith(".h")) return "cpp";
-  if (lower.endsWith(".json")) return "json";
-  if (lower.endsWith(".css")) return "css";
-  if (lower.endsWith(".html")) return "html";
-  return "javascript";
-};
+  const detectLanguage = (filename) => {
+    const lower = filename.toLowerCase();
+    if (lower.endsWith(".py")) return "python";
+    if (lower.endsWith(".cpp") || lower.endsWith(".cc") || lower.endsWith(".h")) return "cpp";
+    if (lower.endsWith(".json")) return "json";
+    if (lower.endsWith(".css")) return "css";
+    if (lower.endsWith(".html")) return "html";
+    return "javascript";
+  };
 
-const handleCreateFile = (e) => {
-  e.preventDefault();
-  const trimmed = newFileName.trim();
-  if (!trimmed) return;
+  const handleCreateFile = (e) => {
+    e.preventDefault();
+    const trimmed = newFileName.trim();
+    if (!trimmed) return;
 
-  const exists = files.some((f) => f.name === trimmed);
-  if (!exists) {
-    setFiles((prev) => [
-      ...prev,
-      {
-        name: trimmed,
-        language: detectLanguage(trimmed),
-        content: "",
-      },
-    ]);
-  }
+    const exists = files.some((f) => f.name === trimmed);
+    if (!exists) {
+      setFiles((prev) => [
+        ...prev,
+        {
+          name: trimmed,
+          language: detectLanguage(trimmed),
+          content: "",
+        },
+      ]);
+    }
 
-  setOpenTabNames((prev) => (prev.includes(trimmed) ? prev : [...prev, trimmed]));
-  setActiveFileName(trimmed);
-  setNewFileName("");
-  setIsCreatingFile(false);
-};
+    setOpenTabNames((prev) => (prev.includes(trimmed) ? prev : [...prev, trimmed]));
+    setActiveFileName(trimmed);
+    setNewFileName("");
+    setIsCreatingFile(false);
+  };
+
   const openFiles = openTabNames
     .map((name) => files.find((f) => f.name === name))
     .filter(Boolean);
@@ -165,80 +167,80 @@ const handleCreateFile = (e) => {
           }}
         >
           <div
-  style={{
-    padding: "10px 14px",
-    fontSize: "11px",
-    fontWeight: "bold",
-    letterSpacing: "0.8px",
-    color: "#888",
-    borderBottom: "1px solid #262626",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "space-between",
-  }}
->
-  <span>EXPLORER</span>
-  <button
-    type="button"
-    onClick={() => setIsCreatingFile((prev) => !prev)}
-    style={{
-      background: "#2a2d2e",
-      color: "#fff",
-      border: "1px solid #444",
-      borderRadius: "3px",
-      padding: "2px 6px",
-      fontSize: "11px",
-      cursor: "pointer",
-    }}
-  >
-    + New
-  </button>
-</div>
+            style={{
+              padding: "10px 14px",
+              fontSize: "11px",
+              fontWeight: "bold",
+              letterSpacing: "0.8px",
+              color: "#888",
+              borderBottom: "1px solid #262626",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+            }}
+          >
+            <span>EXPLORER</span>
+            <button
+              type="button"
+              onClick={() => setIsCreatingFile((prev) => !prev)}
+              style={{
+                background: "#2a2d2e",
+                color: "#fff",
+                border: "1px solid #444",
+                borderRadius: "3px",
+                padding: "2px 6px",
+                fontSize: "11px",
+                cursor: "pointer",
+              }}
+            >
+              + New
+            </button>
+          </div>
 
-{isCreatingFile && (
-  <form
-    onSubmit={handleCreateFile}
-    style={{
-      display: "flex",
-      gap: "4px",
-      padding: "8px 10px",
-      borderBottom: "1px solid #262626",
-      backgroundColor: "#1f1f1f",
-    }}
-  >
-    <input
-      type="text"
-      placeholder="file.py or app.js"
-      value={newFileName}
-      onChange={(e) => setNewFileName(e.target.value)}
-      autoFocus
-      style={{
-        flex: 1,
-        minWidth: 0,
-        padding: "4px 6px",
-        fontSize: "12px",
-        backgroundColor: "#141414",
-        color: "#fff",
-        border: "1px solid #007acc",
-        borderRadius: "3px",
-      }}
-    />
-    <button
-      type="submit"
-      style={{
-        padding: "4px 8px",
-        fontSize: "11px",
-        backgroundColor: "#007acc",
-        color: "#fff",
-        border: "none",
-        borderRadius: "3px",
-        cursor: "pointer",
-      }}
-    >
-      Add
-    </button>
-  </form>
-)}
+          {isCreatingFile && (
+            <form
+              onSubmit={handleCreateFile}
+              style={{
+                display: "flex",
+                gap: "4px",
+                padding: "8px 10px",
+                borderBottom: "1px solid #262626",
+                backgroundColor: "#1f1f1f",
+              }}
+            >
+              <input
+                type="text"
+                placeholder="file.py or app.js"
+                value={newFileName}
+                onChange={(e) => setNewFileName(e.target.value)}
+                autoFocus
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  padding: "4px 6px",
+                  fontSize: "12px",
+                  backgroundColor: "#141414",
+                  color: "#fff",
+                  border: "1px solid #007acc",
+                  borderRadius: "3px",
+                }}
+              />
+              <button
+                type="submit"
+                style={{
+                  padding: "4px 8px",
+                  fontSize: "11px",
+                  backgroundColor: "#007acc",
+                  color: "#fff",
+                  border: "none",
+                  borderRadius: "3px",
+                  cursor: "pointer",
+                }}
+              >
+                Add
+              </button>
+            </form>
+          )}
 
           <div style={{ padding: "8px 0" }}>
             {files.map((file) => {
@@ -266,7 +268,7 @@ const handleCreateFile = (e) => {
           </div>
         </aside>
 
-        {/* Right Side: Editor Pane + Terminal Slot */}
+        {/* Right Side: Editor Pane + Live Terminal Pane */}
         <div
           style={{
             flex: 1,
@@ -289,31 +291,13 @@ const handleCreateFile = (e) => {
           <div
             style={{
               flex: 3,
-              minHeight: "110px",
-              backgroundColor: "#111111",
-              borderTop: "2px solid #333",
+              minHeight: "180px",
+              overflow: "hidden",
               display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              color: "#777",
-              fontFamily: "monospace",
+              flexDirection: "column",
             }}
           >
-            <div
-              style={{
-                border: "1px dashed #444",
-                padding: "12px 24px",
-                borderRadius: "6px",
-                textAlign: "center",
-              }}
-            >
-              <div style={{ fontSize: "14px", color: "#aaa", fontWeight: "bold" }}>
-                Terminal Slot
-              </div>
-              <div style={{ fontSize: "12px", marginTop: "4px" }}>
-                Reserved for &lt;TerminalPane /&gt; (Friday Merge)
-              </div>
-            </div>
+            <TerminalPane roomId="demo-room" username="Developer" />
           </div>
         </div>
       </div>
