@@ -112,6 +112,7 @@ export default function EditorPane({
           path={activeFile.name}
           language={activeFile.language}
           value={activeFile.content}
+          keepCurrentModel
           onChange={(value) => onCodeChange(activeFile.name, value ?? "")}
           options={{
             fontSize: 14,

@@ -1,7 +1,13 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import EditorPane from "./editor/EditorPane";
 import TerminalPane from "./terminal/TerminalPane";
 import socket from "./shared/socket";
+import {
+  addRoomFile,
+  createRoom,
+  getRoom,
+  saveRoomFiles,
+} from "./services/roomApi";
 
 const INITIAL_FILES = [
   {
@@ -26,6 +32,34 @@ function getInitialRoomId() {
   return params.get("room")?.trim() || "demo-room";
 }
 
+function detectLanguage(filename) {
+  const lower = filename.toLowerCase();
+  if (lower.endsWith(".py")) return "python";
+  if (lower.endsWith(".cpp") || lower.endsWith(".cc") || lower.endsWith(".h"))
+    return "cpp";
+  if (lower.endsWith(".json")) return "json";
+  if (lower.endsWith(".css")) return "css";
+  if (lower.endsWith(".html")) return "html";
+  return "javascript";
+}
+
+function normalizeRoomFiles(roomPayload) {
+  const rawFiles =
+    roomPayload?.room?.files ||
+    roomPayload?.files ||
+    roomPayload?.data?.files;
+
+  if (!Array.isArray(rawFiles) || rawFiles.length === 0) {
+    return null;
+  }
+
+  return rawFiles.map((f) => ({
+    name: f.name || f.fileName,
+    language: f.language || detectLanguage(f.name || f.fileName || "file.js"),
+    content: f.content ?? "",
+  }));
+}
+
 export default function App() {
   const [roomId, setRoomId] = useState(getInitialRoomId);
   const [roomInput, setRoomInput] = useState(getInitialRoomId);
@@ -38,6 +72,9 @@ export default function App() {
   const [isCreatingFile, setIsCreatingFile] = useState(false);
   const [newFileName, setNewFileName] = useState("");
 
+  const [roomStatus, setRoomStatus] = useState("idle"); // idle | loading | synced | error
+  const [saveStatus, setSaveStatus] = useState("Saved"); // Saved | Saving... | Unsaved | Error
+
   // Sync ?room= URL parameter whenever roomId changes
   useEffect(() => {
     const url = new URL(window.location.href);
@@ -45,8 +82,54 @@ export default function App() {
     window.history.replaceState({}, "", url.toString());
   }, [roomId]);
 
+  // Load room data from backend API and join socket room
+  const loadRoomAndJoin = useCallback(async (targetRoomId, { createIfMissing = false } = {}) => {
+    setRoomStatus("loading");
+    try {
+      let roomData;
+      try {
+        roomData = await getRoom(targetRoomId);
+      } catch (err) {
+        if (createIfMissing) {
+          roomData = await createRoom({
+            roomId: targetRoomId,
+            files: INITIAL_FILES,
+          });
+        } else {
+          throw err;
+        }
+      }
+
+      const loadedFiles = normalizeRoomFiles(roomData);
+      if (loadedFiles) {
+        setFiles(loadedFiles);
+        const firstName = loadedFiles[0].name;
+        setActiveFileName(firstName);
+        setOpenTabNames(loadedFiles.slice(0, 2).map((f) => f.name));
+      }
+
+      setRoomStatus("synced");
+      setSaveStatus("Saved");
+    } catch {
+      // Backend room endpoint not yet created or unreachable -> keep local state working
+      setRoomStatus("idle");
+    }
+
+    if (socket.connected) {
+      socket.emit("room:join", { roomId: targetRoomId, username: "Developer" });
+    }
+  }, []);
+
+  useEffect(() => {
+    loadRoomAndJoin(roomId);
+  }, [roomId, loadRoomAndJoin]);
+
   // Listen for collaborative updates, room users, and runtime mode
   useEffect(() => {
+    const handleConnect = () => {
+      socket.emit("room:join", { roomId, username: "Developer" });
+    };
+
     const handleCodeUpdate = ({ fileName, content, senderId } = {}) => {
       if (!fileName || senderId === socket.id) return;
       setFiles((prev) =>
@@ -65,22 +148,50 @@ export default function App() {
       if (mode) setRuntimeMode(mode);
     };
 
+    socket.on("connect", handleConnect);
     socket.on("code:update", handleCodeUpdate);
     socket.on("room:users", handleRoomUsers);
     socket.on("runtime:mode", handleRuntimeMode);
 
     return () => {
+      socket.off("connect", handleConnect);
       socket.off("code:update", handleCodeUpdate);
       socket.off("room:users", handleRoomUsers);
       socket.off("runtime:mode", handleRuntimeMode);
     };
-  }, []);
+  }, [roomId]);
 
   const handleJoinRoom = (e) => {
     e.preventDefault();
     const cleaned = roomInput.trim();
-    if (!cleaned || cleaned === roomId) return;
+    if (!cleaned) return;
+    if (cleaned === roomId) {
+      loadRoomAndJoin(cleaned, { createIfMissing: true });
+      return;
+    }
     setRoomId(cleaned);
+  };
+
+  const handleCreateNewRoom = async () => {
+    const generatedId = `room-${Math.random().toString(36).slice(2, 7)}`;
+    setRoomInput(generatedId);
+    setRoomId(generatedId);
+    try {
+      await createRoom({ roomId: generatedId, files: INITIAL_FILES });
+      setRoomStatus("synced");
+    } catch {
+      setRoomStatus("idle");
+    }
+  };
+
+  const handleSaveFiles = async () => {
+    setSaveStatus("Saving...");
+    try {
+      await saveRoomFiles(roomId, { files });
+      setSaveStatus("Saved");
+    } catch {
+      setSaveStatus("Error");
+    }
   };
 
   const handleOpenFile = (fileName) => {
@@ -99,6 +210,7 @@ export default function App() {
   };
 
   const handleCodeChange = (fileName, newContent) => {
+    setSaveStatus("Unsaved");
     setFiles((prev) =>
       prev.map((file) =>
         file.name === fileName ? { ...file, content: newContent } : file
@@ -126,32 +238,21 @@ export default function App() {
     });
   };
 
-  const detectLanguage = (filename) => {
-    const lower = filename.toLowerCase();
-    if (lower.endsWith(".py")) return "python";
-    if (lower.endsWith(".cpp") || lower.endsWith(".cc") || lower.endsWith(".h"))
-      return "cpp";
-    if (lower.endsWith(".json")) return "json";
-    if (lower.endsWith(".css")) return "css";
-    if (lower.endsWith(".html")) return "html";
-    return "javascript";
-  };
-
-  const handleCreateFile = (e) => {
+  const handleCreateFile = async (e) => {
     e.preventDefault();
     const trimmed = newFileName.trim();
     if (!trimmed) return;
 
+    const newFileObj = {
+      name: trimmed,
+      language: detectLanguage(trimmed),
+      content: "",
+    };
+
     const exists = files.some((f) => f.name === trimmed);
     if (!exists) {
-      setFiles((prev) => [
-        ...prev,
-        {
-          name: trimmed,
-          language: detectLanguage(trimmed),
-          content: "",
-        },
-      ]);
+      setFiles((prev) => [...prev, newFileObj]);
+      addRoomFile(roomId, newFileObj).catch(() => {});
     }
 
     setOpenTabNames((prev) =>
@@ -234,7 +335,38 @@ export default function App() {
             >
               Join
             </button>
+            <button
+              type="button"
+              onClick={handleCreateNewRoom}
+              style={{
+                padding: "4px 10px",
+                fontSize: "12px",
+                backgroundColor: "#2563eb",
+                color: "#fff",
+                border: "none",
+                borderRadius: "4px",
+                cursor: "pointer",
+              }}
+            >
+              New Room
+            </button>
           </form>
+
+          <button
+            type="button"
+            onClick={handleSaveFiles}
+            style={{
+              padding: "4px 10px",
+              fontSize: "12px",
+              backgroundColor: "#2d2d2d",
+              color: "#e0e0e0",
+              border: "1px solid #444",
+              borderRadius: "4px",
+              cursor: "pointer",
+            }}
+          >
+            Save ({saveStatus})
+          </button>
 
           <span
             style={{
@@ -245,7 +377,7 @@ export default function App() {
               color: "#4ade80",
             }}
           >
-            {onlineUsers.length || 1} online
+            {onlineUsers.length || 1} online • {roomStatus}
           </span>
         </div>
 
