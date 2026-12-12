@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import EditorPane from "./editor/EditorPane";
 import TerminalPane from "./terminal/TerminalPane";
+import socket from "./shared/socket";
 
 const INITIAL_FILES = [
   {
@@ -11,7 +12,7 @@ const INITIAL_FILES = [
   {
     name: "index.js",
     language: "javascript",
-    content: `// Cloud IDE - JavaScript\nfunction greet(name) {\n  return \`Hello, \${name}! Ready to code on fe-editor.\`;\n}\n\nconsole.log(greet("Developer"));\n`,
+    content: `// Cloud IDE - JavaScript\nfunction greet(name) {\n  return \`Hello, \${name}! Ready to code on Cloud IDE.\`;\n}\n\nconsole.log(greet("Developer"));\n`,
   },
   {
     name: "app.cpp",
@@ -20,12 +21,67 @@ const INITIAL_FILES = [
   },
 ];
 
+function getInitialRoomId() {
+  const params = new URLSearchParams(window.location.search);
+  return params.get("room")?.trim() || "demo-room";
+}
+
 export default function App() {
+  const [roomId, setRoomId] = useState(getInitialRoomId);
+  const [roomInput, setRoomInput] = useState(getInitialRoomId);
+  const [onlineUsers, setOnlineUsers] = useState([]);
+  const [runtimeMode, setRuntimeMode] = useState("docker");
+
   const [files, setFiles] = useState(INITIAL_FILES);
   const [openTabNames, setOpenTabNames] = useState(["main.py", "index.js"]);
   const [activeFileName, setActiveFileName] = useState("main.py");
   const [isCreatingFile, setIsCreatingFile] = useState(false);
   const [newFileName, setNewFileName] = useState("");
+
+  // Sync ?room= URL parameter whenever roomId changes
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    url.searchParams.set("room", roomId);
+    window.history.replaceState({}, "", url.toString());
+  }, [roomId]);
+
+  // Listen for collaborative updates, room users, and runtime mode
+  useEffect(() => {
+    const handleCodeUpdate = ({ fileName, content, senderId } = {}) => {
+      if (!fileName || senderId === socket.id) return;
+      setFiles((prev) =>
+        prev.map((file) =>
+          file.name === fileName ? { ...file, content } : file
+        )
+      );
+    };
+
+    const handleRoomUsers = (payload) => {
+      const users = Array.isArray(payload) ? payload : payload?.users || [];
+      setOnlineUsers(users);
+    };
+
+    const handleRuntimeMode = ({ mode } = {}) => {
+      if (mode) setRuntimeMode(mode);
+    };
+
+    socket.on("code:update", handleCodeUpdate);
+    socket.on("room:users", handleRoomUsers);
+    socket.on("runtime:mode", handleRuntimeMode);
+
+    return () => {
+      socket.off("code:update", handleCodeUpdate);
+      socket.off("room:users", handleRoomUsers);
+      socket.off("runtime:mode", handleRuntimeMode);
+    };
+  }, []);
+
+  const handleJoinRoom = (e) => {
+    e.preventDefault();
+    const cleaned = roomInput.trim();
+    if (!cleaned || cleaned === roomId) return;
+    setRoomId(cleaned);
+  };
 
   const handleOpenFile = (fileName) => {
     if (!openTabNames.includes(fileName)) {
@@ -48,12 +104,33 @@ export default function App() {
         file.name === fileName ? { ...file, content: newContent } : file
       )
     );
+
+    if (socket.connected) {
+      socket.emit("code:change", {
+        roomId,
+        fileName,
+        content: newContent,
+      });
+    }
+  };
+
+  const handleRunCode = () => {
+    const current = files.find((f) => f.name === activeFileName);
+    if (!current || !socket.connected) return;
+
+    socket.emit("code:run", {
+      roomId,
+      language: current.language,
+      code: current.content,
+      mode: runtimeMode,
+    });
   };
 
   const detectLanguage = (filename) => {
     const lower = filename.toLowerCase();
     if (lower.endsWith(".py")) return "python";
-    if (lower.endsWith(".cpp") || lower.endsWith(".cc") || lower.endsWith(".h")) return "cpp";
+    if (lower.endsWith(".cpp") || lower.endsWith(".cc") || lower.endsWith(".h"))
+      return "cpp";
     if (lower.endsWith(".json")) return "json";
     if (lower.endsWith(".css")) return "css";
     if (lower.endsWith(".html")) return "html";
@@ -77,7 +154,9 @@ export default function App() {
       ]);
     }
 
-    setOpenTabNames((prev) => (prev.includes(trimmed) ? prev : [...prev, trimmed]));
+    setOpenTabNames((prev) =>
+      prev.includes(trimmed) ? prev : [...prev, trimmed]
+    );
     setActiveFileName(trimmed);
     setNewFileName("");
     setIsCreatingFile(false);
@@ -121,36 +200,92 @@ export default function App() {
           <span style={{ fontWeight: "bold", fontSize: "14px", color: "#fff" }}>
             Cloud IDE Platform
           </span>
+
+          <form
+            onSubmit={handleJoinRoom}
+            style={{ display: "flex", alignItems: "center", gap: "6px" }}
+          >
+            <input
+              type="text"
+              value={roomInput}
+              onChange={(e) => setRoomInput(e.target.value)}
+              placeholder="Room ID"
+              style={{
+                width: "130px",
+                padding: "4px 8px",
+                fontSize: "12px",
+                backgroundColor: "#141414",
+                color: "#fff",
+                border: "1px solid #3d3d3d",
+                borderRadius: "4px",
+              }}
+            />
+            <button
+              type="submit"
+              style={{
+                padding: "4px 10px",
+                fontSize: "12px",
+                backgroundColor: "#2d2d2d",
+                color: "#e0e0e0",
+                border: "1px solid #444",
+                borderRadius: "4px",
+                cursor: "pointer",
+              }}
+            >
+              Join
+            </button>
+          </form>
+
           <span
             style={{
               fontSize: "11px",
               padding: "2px 8px",
               borderRadius: "10px",
-              backgroundColor: "#2d2d2d",
-              color: "#9cdcfe",
+              backgroundColor: "#1e3a2f",
+              color: "#4ade80",
             }}
           >
-            fe-editor
+            {onlineUsers.length || 1} online
           </span>
         </div>
 
-        <button
-          type="button"
-          disabled
-          title="Reserved for Week 3 time-travel replay"
-          style={{
-            padding: "6px 12px",
-            backgroundColor: "#2a2a2a",
-            color: "#777",
-            border: "1px solid #3d3d3d",
-            borderRadius: "4px",
-            fontSize: "12px",
-            fontWeight: 600,
-            cursor: "not-allowed",
-          }}
-        >
-          Replay
-        </button>
+        <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+          <button
+            type="button"
+            onClick={handleRunCode}
+            disabled={!activeFile}
+            style={{
+              padding: "6px 14px",
+              backgroundColor: activeFile ? "#16a34a" : "#2a2a2a",
+              color: "#fff",
+              border: "none",
+              borderRadius: "4px",
+              fontSize: "12px",
+              fontWeight: 600,
+              cursor: activeFile ? "pointer" : "not-allowed",
+            }}
+          >
+            ▶ Run ({runtimeMode.toUpperCase()})
+          </button>
+
+          <button
+            type="button"
+            disabled
+            title="Reserved for Week 3 time-travel replay"
+            style={{
+              padding: "6px 12px",
+              backgroundColor: "#2a2a2a",
+              color: "#777",
+              border: "1px solid #3d3d3d",
+              borderRadius: "4px",
+              fontSize: "12px",
+              fontWeight: 600,
+              cursor: "not-allowed",
+            }}
+          >
+            Replay
+          </button>
+        </div>
       </header>
 
       {/* Main Split Workspace */}
@@ -297,7 +432,7 @@ export default function App() {
               flexDirection: "column",
             }}
           >
-            <TerminalPane roomId="demo-room" username="Developer" />
+            <TerminalPane roomId={roomId} username="Developer" />
           </div>
         </div>
       </div>
