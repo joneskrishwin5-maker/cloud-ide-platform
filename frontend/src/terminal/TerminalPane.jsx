@@ -14,8 +14,14 @@ export default function TerminalPane({
 
   const [connected, setConnected] = useState(socket.connected);
   const [runtimeMode, setRuntimeMode] = useState('docker');
+  const [isRunning, setIsRunning] = useState(false);
   const [latencyMs, setLatencyMs] = useState(null);
-  const [stats, setStats] = useState({ cpu: '0.0', memMB: 0, memLimitMB: 256 });
+  const [stats, setStats] = useState({
+    cpu: '0.0',
+    memMB: 0,
+    memLimitMB: 256,
+    execTimeMs: null,
+  });
 
   useEffect(() => {
     const term = new Terminal({
@@ -45,7 +51,6 @@ export default function TerminalPane({
     term.writeln('\x1b[36mCloud IDE Terminal Ready\x1b[0m');
     term.writeln(`Room: \x1b[33m${roomId}\x1b[0m | Waiting for shell stream...\r\n`);
 
-    // Join room on initial load or reconnect
     const handleConnect = () => {
       setConnected(true);
       socket.emit('room:join', { roomId, username });
@@ -61,21 +66,59 @@ export default function TerminalPane({
 
     const handleDisconnect = () => {
       setConnected(false);
+      setIsRunning(false);
     };
 
     const handleTerminalOutput = (payload) => {
+      const isObj = payload && typeof payload === 'object';
       const text = typeof payload === 'string' ? payload : payload?.data ?? '';
-      if (text) {
+      const stream = isObj ? payload.stream : 'stdout';
+      if (!text) return;
+
+      setIsRunning(true);
+      if (stream === 'stderr') {
+        term.write(`\x1b[31m${text}\x1b[0m`);
+      } else {
         term.write(text);
       }
     };
 
-    const handleRuntimeMode = ({ mode }) => {
-      if (mode) setRuntimeMode(mode);
+    const handleTerminalTelemetry = (payload) => {
+      if (!payload || typeof payload !== 'object') return;
+      setStats((prev) => ({
+        cpu:
+          payload.cpuPercent !== undefined
+            ? Number(payload.cpuPercent).toFixed(1)
+            : payload.cpu ?? prev.cpu,
+        memMB:
+          payload.ramMb !== undefined
+            ? Math.round(payload.ramMb)
+            : payload.memMB ?? prev.memMB,
+        memLimitMB: payload.memLimitMB ?? prev.memLimitMB,
+        execTimeMs:
+          payload.execTimeMs !== undefined
+            ? Math.round(payload.execTimeMs)
+            : prev.execTimeMs,
+      }));
     };
 
-    const handleContainerStats = (data) => {
-      if (data) setStats((prev) => ({ ...prev, ...data }));
+    const handleTerminalExit = (payload = {}) => {
+      const code = payload?.exitCode ?? 0;
+      setIsRunning(false);
+      if (code === 0) {
+        term.writeln('\r\n\x1b[32m[Process exited with code 0]\x1b[0m\r\n');
+      } else {
+        term.writeln(`\r\n\x1b[31m[Process exited with code ${code}]\x1b[0m\r\n`);
+      }
+    };
+
+    const handleRunStarted = () => {
+      setIsRunning(true);
+      term.writeln('\x1b[90m--- Executing code ---\x1b[0m');
+    };
+
+    const handleRuntimeMode = ({ mode } = {}) => {
+      if (mode) setRuntimeMode(mode);
     };
 
     if (socket.connected) {
@@ -84,11 +127,14 @@ export default function TerminalPane({
 
     socket.on('connect', handleConnect);
     socket.on('disconnect', handleDisconnect);
+    socket.on('code:run', handleRunStarted);
     socket.on('terminal:output', handleTerminalOutput);
+    socket.on('terminal:telemetry', handleTerminalTelemetry);
+    socket.on('container:stats', handleTerminalTelemetry);
+    socket.on('terminal:exit', handleTerminalExit);
     socket.on('runtime:mode', handleRuntimeMode);
-    socket.on('container:stats', handleContainerStats);
 
-    // Pipe user keystrokes to backend (with offline echo fallback for UI-only testing)
+    // Pipe interactive keystrokes to backend (with offline echo fallback)
     const onDataDisposable = term.onData((data) => {
       if (socket.connected) {
         socket.emit('terminal:input', { roomId, data });
@@ -103,7 +149,7 @@ export default function TerminalPane({
       }
     });
 
-    // Resize terminal cleanly when window or split pane changes size
+    // Resize xterm cleanly when window or split pane changes
     const resizeObserver = new ResizeObserver(() => {
       if (!fitAddonRef.current || !termRef.current) return;
       try {
@@ -139,9 +185,12 @@ export default function TerminalPane({
       onDataDisposable.dispose();
       socket.off('connect', handleConnect);
       socket.off('disconnect', handleDisconnect);
+      socket.off('code:run', handleRunStarted);
       socket.off('terminal:output', handleTerminalOutput);
+      socket.off('terminal:telemetry', handleTerminalTelemetry);
+      socket.off('container:stats', handleTerminalTelemetry);
+      socket.off('terminal:exit', handleTerminalExit);
       socket.off('runtime:mode', handleRuntimeMode);
-      socket.off('container:stats', handleContainerStats);
       term.dispose();
     };
   }, [roomId, username]);
@@ -153,6 +202,13 @@ export default function TerminalPane({
 
   const handleClear = () => {
     termRef.current?.clear();
+    setIsRunning(false);
+    setStats((prev) => ({
+      ...prev,
+      cpu: '0.0',
+      memMB: 0,
+      execTimeMs: null,
+    }));
   };
 
   return (
@@ -210,6 +266,21 @@ export default function TerminalPane({
             {connected ? 'Connected' : 'Offline'}
           </span>
 
+          {isRunning && (
+            <span
+              style={{
+                padding: '2px 8px',
+                borderRadius: '999px',
+                fontSize: '11px',
+                backgroundColor: 'rgba(245, 158, 11, 0.16)',
+                color: '#fbbf24',
+                fontWeight: 500,
+              }}
+            >
+              Running...
+            </span>
+          )}
+
           {/* Runtime Switcher */}
           <div
             style={{
@@ -250,6 +321,9 @@ export default function TerminalPane({
             RAM: {stats.memMB}/{stats.memLimitMB} MB
           </span>
           <span style={{ color: '#a1a1aa' }}>CPU: {stats.cpu}%</span>
+          {stats.execTimeMs !== null && (
+            <span style={{ color: '#38bdf8' }}>Exec: {stats.execTimeMs} ms</span>
+          )}
           <span style={{ color: '#a1a1aa' }}>
             Ping: {latencyMs !== null ? `${latencyMs} ms` : '--'}
           </span>
