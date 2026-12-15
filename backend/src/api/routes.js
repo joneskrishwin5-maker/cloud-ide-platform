@@ -4,6 +4,36 @@ const Room = require('../models/Room');
 
 const router = express.Router();
 
+// Default Starter Files
+const starterFiles = [
+  {
+    name: 'main.py',
+    content: '# Welcome to Cloud IDE\nprint("Hello World")',
+    language: 'python',
+  },
+  {
+    name: 'index.js',
+    content: '// Welcome to Cloud IDE\nconsole.log("Hello World");',
+    language: 'javascript',
+  },
+  {
+    name: 'app.cpp',
+    content: '// Welcome to Cloud IDE\n#include <iostream>\nusing namespace std;\n\nint main() {\n    cout << "Hello World";\n    return 0;\n}',
+    language: 'cpp',
+  },
+];
+
+// Validate individual file
+const validateFile = (file) => {
+  return (
+    file &&
+    typeof file.name === 'string' &&
+    file.name.trim().length > 0 &&
+    typeof file.content === 'string' &&
+    typeof file.language === 'string'
+  );
+};
+
 // Health Check
 router.get('/health', (req, res) => {
   res.json({ status: 'ok' });
@@ -14,10 +44,31 @@ router.post('/rooms', async (req, res) => {
   try {
     const { owner, files } = req.body;
 
+    if (owner !== undefined && typeof owner !== 'string') {
+      return res.status(400).json({
+        success: false,
+        message: 'Owner must be a string',
+      });
+    }
+
+    if (files !== undefined && !Array.isArray(files)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Files must be an array',
+      });
+    }
+
+    if (files && !files.every(validateFile)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid file data',
+      });
+    }
+
     const room = await Room.create({
       roomId: randomUUID(),
-      owner: owner || 'Anonymous',
-      files: Array.isArray(files) ? files : [],
+      owner: owner?.trim() || 'Anonymous',
+      files: files && files.length > 0 ? files : starterFiles,
     });
 
     res.status(201).json({
@@ -31,6 +82,34 @@ router.post('/rooms', async (req, res) => {
     res.status(500).json({
       success: false,
       message: 'Failed to create room',
+    });
+  }
+});
+
+// Get Recent Rooms
+router.get('/rooms', async (req, res) => {
+  try {
+    const limit = Math.min(
+      Math.max(parseInt(req.query.limit, 10) || 10, 1),
+      50
+    );
+
+    const rooms = await Room.find()
+      .sort({ createdAt: -1 })
+      .limit(limit)
+      .select('-history');
+
+    res.status(200).json({
+      success: true,
+      count: rooms.length,
+      rooms,
+    });
+  } catch (error) {
+    console.error('Get recent rooms error:', error.message);
+
+    res.status(500).json({
+      success: false,
+      message: 'Failed to fetch recent rooms',
     });
   }
 });
@@ -64,20 +143,18 @@ router.get('/rooms/:roomId', async (req, res) => {
   }
 });
 
-// Save Files
+// Save / Update All Files
 router.put('/rooms/:roomId/files', async (req, res) => {
   try {
     const { files } = req.body;
 
-    // Validate files
-    if (!Array.isArray(files)) {
+    if (!Array.isArray(files) || !files.every(validateFile)) {
       return res.status(400).json({
         success: false,
-        message: 'Files must be an array',
+        message: 'Valid files array is required',
       });
     }
 
-    // Find room
     const room = await Room.findOne({
       roomId: req.params.roomId,
     });
@@ -89,7 +166,16 @@ router.put('/rooms/:roomId/files', async (req, res) => {
       });
     }
 
-    // Replace existing files and save
+    // Store previous state before updating
+    room.history.push({
+      files: room.files.map((file) => ({
+        name: file.name,
+        content: file.content,
+        language: file.language,
+      })),
+      savedAt: new Date(),
+    });
+
     room.files = files;
     await room.save();
 
@@ -104,6 +190,102 @@ router.put('/rooms/:roomId/files', async (req, res) => {
     res.status(500).json({
       success: false,
       message: 'Failed to save files',
+    });
+  }
+});
+
+// Add Individual File
+router.post('/rooms/:roomId/files', async (req, res) => {
+  try {
+    const { name, content = '', language = 'javascript' } = req.body;
+
+    if (!validateFile({ name, content, language })) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid file data',
+      });
+    }
+
+    const room = await Room.findOne({
+      roomId: req.params.roomId,
+    });
+
+    if (!room) {
+      return res.status(404).json({
+        success: false,
+        message: 'Room not found',
+      });
+    }
+
+    if (room.files.some((file) => file.name === name.trim())) {
+      return res.status(409).json({
+        success: false,
+        message: 'File already exists',
+      });
+    }
+
+    room.files.push({
+      name: name.trim(),
+      content,
+      language,
+    });
+
+    await room.save();
+
+    res.status(201).json({
+      success: true,
+      message: 'File added successfully',
+      room,
+    });
+  } catch (error) {
+    console.error('Add file error:', error.message);
+
+    res.status(500).json({
+      success: false,
+      message: 'Failed to add file',
+    });
+  }
+});
+
+// Delete Individual File
+router.delete('/rooms/:roomId/files/:fileName', async (req, res) => {
+  try {
+    const { roomId, fileName } = req.params;
+
+    const room = await Room.findOne({ roomId });
+
+    if (!room) {
+      return res.status(404).json({
+        success: false,
+        message: 'Room not found',
+      });
+    }
+
+    const fileIndex = room.files.findIndex(
+      (file) => file.name === fileName
+    );
+
+    if (fileIndex === -1) {
+      return res.status(404).json({
+        success: false,
+        message: 'File not found',
+      });
+    }
+
+    room.files.splice(fileIndex, 1);
+    await room.save();
+
+    res.status(200).json({
+      success: true,
+      message: 'File deleted successfully',
+      room,
+    });
+  } catch (error) {
+    console.error('Delete file error:', error.message);
+
+    res.status(500).json({
+      success: false,
+      message: 'Failed to delete file',
     });
   }
 });
