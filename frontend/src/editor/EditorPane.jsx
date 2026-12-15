@@ -1,12 +1,15 @@
 import Editor from "@monaco-editor/react";
 
 export default function EditorPane({
-  openFiles,
+  openFiles = [],
   activeFile,
+  dirtyFiles = [],
   onSelectTab,
   onCloseTab,
   onCodeChange,
 }) {
+  const dirtySet = new Set(Array.isArray(dirtyFiles) ? dirtyFiles : Array.from(dirtyFiles || []));
+
   if (!activeFile) {
     return (
       <div
@@ -14,19 +17,31 @@ export default function EditorPane({
           flex: 1,
           height: "100%",
           display: "flex",
+          flexDirection: "column",
           alignItems: "center",
           justifyContent: "center",
-          backgroundColor: "#1e1e1e",
-          color: "#888",
-          fontFamily: "monospace",
+          gap: "8px",
+          backgroundColor: "#14171f",
+          color: "#8b93a7",
+          fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+          fontSize: "13px",
         }}
       >
-        Select a file from Explorer to open a tab
+        <div
+          style={{
+            padding: "10px 16px",
+            borderRadius: "8px",
+            border: "1px dashed #2a3040",
+            backgroundColor: "#191d27",
+          }}
+        >
+          Select a file from Explorer to open a tab
+        </div>
       </div>
     );
   }
 
-  const lineCount = activeFile.content.split("\n").length;
+  const lineCount = (activeFile.content ?? "").split("\n").length;
 
   return (
     <div
@@ -34,9 +49,9 @@ export default function EditorPane({
         display: "flex",
         flexDirection: "column",
         height: "100%",
-        backgroundColor: "#1e1e1e",
-        color: "#d4d4d4",
-        fontFamily: "monospace",
+        backgroundColor: "#14171f",
+        color: "#e2e6ef",
+        fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
       }}
     >
       {/* Multi-file Tabs */}
@@ -44,13 +59,16 @@ export default function EditorPane({
         style={{
           display: "flex",
           alignItems: "center",
-          backgroundColor: "#252526",
-          borderBottom: "1px solid #333",
+          backgroundColor: "#191d27",
+          borderBottom: "1px solid #262c3a",
           overflowX: "auto",
+          minHeight: "38px",
         }}
       >
         {openFiles.map((file) => {
           const isActive = file.name === activeFile.name;
+          const isDirty = dirtySet.has(file.name);
+
           return (
             <div
               key={file.name}
@@ -59,18 +77,33 @@ export default function EditorPane({
                 display: "flex",
                 alignItems: "center",
                 gap: "8px",
-                padding: "8px 14px",
+                padding: "8px 12px",
                 cursor: "pointer",
-                backgroundColor: isActive ? "#1e1e1e" : "#2d2d2d",
-                color: isActive ? "#ffffff" : "#9e9e9e",
-                borderRight: "1px solid #333",
-                borderTop: isActive ? "2px solid #007acc" : "2px solid transparent",
-                fontSize: "13px",
+                backgroundColor: isActive ? "#1e222d" : "transparent",
+                color: isActive ? "#ffffff" : "#9aa3b8",
+                borderRight: "1px solid #262c3a",
+                borderTop: isActive ? "2px solid #3b82f6" : "2px solid transparent",
+                fontSize: "12.5px",
+                transition: "background-color 0.15s ease, color 0.15s ease",
+                whiteSpace: "nowrap",
               }}
             >
               <span>{file.name}</span>
+              {isDirty && (
+                <span
+                  title="Unsaved changes"
+                  style={{
+                    width: "7px",
+                    height: "7px",
+                    borderRadius: "50%",
+                    backgroundColor: "#f59e0b",
+                    display: "inline-block",
+                  }}
+                />
+              )}
               <button
                 type="button"
+                title="Close tab"
                 onClick={(e) => {
                   e.stopPropagation();
                   onCloseTab(file.name);
@@ -78,11 +111,12 @@ export default function EditorPane({
                 style={{
                   background: "transparent",
                   border: "none",
-                  color: "#9e9e9e",
+                  borderRadius: "4px",
+                  color: "#9aa3b8",
                   cursor: "pointer",
                   fontSize: "14px",
                   lineHeight: 1,
-                  padding: "0 2px",
+                  padding: "1px 4px",
                 }}
               >
                 ×
@@ -94,9 +128,15 @@ export default function EditorPane({
         <span
           style={{
             marginLeft: "auto",
-            paddingRight: "12px",
+            padding: "0 12px",
             fontSize: "11px",
-            color: "#858585",
+            letterSpacing: "0.06em",
+            color: "#8b93a7",
+            backgroundColor: "#14171f",
+            borderLeft: "1px solid #262c3a",
+            height: "100%",
+            display: "flex",
+            alignItems: "center",
             textTransform: "uppercase",
           }}
         >
@@ -129,15 +169,17 @@ export default function EditorPane({
         style={{
           display: "flex",
           justifyContent: "space-between",
-          padding: "4px 12px",
-          backgroundColor: "#007acc",
+          alignItems: "center",
+          padding: "5px 12px",
+          backgroundColor: "#1d4ed8",
           color: "#ffffff",
-          fontSize: "12px",
+          fontSize: "11.5px",
+          borderTop: "1px solid #2563eb",
         }}
       >
-        <span>{activeFile.name}</span>
+        <span style={{ fontWeight: 500 }}>{activeFile.name}</span>
         <span>
-          Lines: {lineCount} | {activeFile.language.toUpperCase()}
+          Lines: {lineCount} | {String(activeFile.language || "").toUpperCase()}
         </span>
       </div>
     </div>
