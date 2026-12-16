@@ -42,7 +42,14 @@ router.get('/health', (req, res) => {
 // Create Room
 router.post('/rooms', async (req, res) => {
   try {
-    const { owner, files } = req.body;
+    const { roomId, owner, files } = req.body;
+
+    if (roomId !== undefined && (typeof roomId !== 'string' || !roomId.trim())) {
+      return res.status(400).json({
+        success: false,
+        message: 'roomId must be a non-empty string',
+      });
+    }
 
     if (owner !== undefined && typeof owner !== 'string') {
       return res.status(400).json({
@@ -65,8 +72,19 @@ router.post('/rooms', async (req, res) => {
       });
     }
 
+    const targetRoomId = roomId ? roomId.trim() : randomUUID();
+
+    const existing = await Room.findOne({ roomId: targetRoomId });
+    if (existing) {
+      return res.status(200).json({
+        success: true,
+        message: 'Room already exists',
+        room: existing,
+      });
+    }
+
     const room = await Room.create({
-      roomId: randomUUID(),
+      roomId: targetRoomId,
       owner: owner?.trim() || 'Anonymous',
       files: files && files.length > 0 ? files : starterFiles,
     });
