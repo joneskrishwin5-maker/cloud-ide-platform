@@ -3,14 +3,24 @@ import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
 import socket from '../shared/socket';
+import { runInWasm } from '../services/wasmRunner';
 
 export default function TerminalPane({
   roomId = 'demo-room',
   username = 'Developer',
+  wasmRunRequest = null,
+  onRuntimeModeChange,
 }) {
   const containerRef = useRef(null);
   const termRef = useRef(null);
   const fitAddonRef = useRef(null);
+  const onRuntimeModeChangeRef = useRef(onRuntimeModeChange);
+  const lastHandledWasmIdRef = useRef(null);
+  const activeWasmRunIdRef = useRef(null);
+
+  useEffect(() => {
+    onRuntimeModeChangeRef.current = onRuntimeModeChange;
+  }, [onRuntimeModeChange]);
 
   const [connected, setConnected] = useState(socket.connected);
   const [runtimeMode, setRuntimeMode] = useState('docker');
@@ -21,6 +31,7 @@ export default function TerminalPane({
     memMB: 0,
     memLimitMB: 256,
     execTimeMs: null,
+    mode: 'docker',
   });
 
   useEffect(() => {
@@ -81,6 +92,7 @@ export default function TerminalPane({
       } else {
         term.write(text);
       }
+      term.scrollToBottom();
     };
 
     const handleTerminalTelemetry = (payload) => {
@@ -99,6 +111,7 @@ export default function TerminalPane({
           payload.execTimeMs !== undefined
             ? Math.round(payload.execTimeMs)
             : prev.execTimeMs,
+        mode: payload.mode || 'docker',
       }));
     };
 
@@ -110,15 +123,30 @@ export default function TerminalPane({
       } else {
         term.writeln(`\r\n\x1b[31m[Process exited with code ${code}]\x1b[0m\r\n`);
       }
+      term.scrollToBottom();
     };
 
-    const handleRunStarted = () => {
+    const handleRunStarted = (payload = {}) => {
+      const fileLabel = payload?.filename || payload?.fileName;
       setIsRunning(true);
-      term.writeln('\x1b[90m--- Executing code ---\x1b[0m');
+      if (fileLabel) {
+        term.writeln(`\x1b[90m[Running ${fileLabel}]\x1b[0m`);
+      } else {
+        term.writeln('\x1b[90m--- Executing code ---\x1b[0m');
+      }
+      term.scrollToBottom();
     };
 
     const handleRuntimeMode = ({ mode } = {}) => {
-      if (mode) setRuntimeMode(mode);
+      if (!mode) return;
+      setRuntimeMode(mode);
+      onRuntimeModeChangeRef.current?.(mode);
+      setStats((prev) => ({
+        ...prev,
+        mode,
+        cpu: mode === 'wasm' ? '--' : prev.mode === 'wasm' ? '0.0' : prev.cpu,
+        memMB: mode === 'wasm' ? null : prev.mode === 'wasm' ? 0 : prev.memMB,
+      }));
     };
 
     if (socket.connected) {
@@ -146,6 +174,7 @@ export default function TerminalPane({
         } else {
           term.write(data);
         }
+        term.scrollToBottom();
       }
     });
 
@@ -180,6 +209,7 @@ export default function TerminalPane({
     }, 5000);
 
     return () => {
+      activeWasmRunIdRef.current = null;
       clearInterval(pingInterval);
       resizeObserver.disconnect();
       onDataDisposable.dispose();
@@ -195,18 +225,84 @@ export default function TerminalPane({
     };
   }, [roomId, username]);
 
+  // Execute code locally in browser WASM / Web Worker when triggered
+  useEffect(() => {
+    if (!wasmRunRequest || !termRef.current) return;
+    if (lastHandledWasmIdRef.current === wasmRunRequest.id) return;
+    lastHandledWasmIdRef.current = wasmRunRequest.id;
+
+    const { id, filename = 'untitled', language, code = '' } = wasmRunRequest;
+    activeWasmRunIdRef.current = id;
+
+    setIsRunning(true);
+    termRef.current.writeln(`\x1b[36m[Running ${filename}]\x1b[0m`);
+    termRef.current.scrollToBottom();
+
+    runInWasm({
+      language,
+      code,
+      filename,
+      onStdout: (text) => {
+        if (activeWasmRunIdRef.current !== id || !termRef.current) return;
+        termRef.current.write(text);
+        termRef.current.scrollToBottom();
+      },
+      onStderr: (text) => {
+        if (activeWasmRunIdRef.current !== id || !termRef.current) return;
+        termRef.current.write(`\x1b[31m${text}\x1b[0m`);
+        termRef.current.scrollToBottom();
+      },
+      onTelemetry: (payload) => {
+        if (activeWasmRunIdRef.current !== id) return;
+        setStats((prev) => ({
+          ...prev,
+          mode: 'wasm',
+          cpu: '--',
+          memMB: null,
+          execTimeMs:
+            payload?.execTimeMs !== undefined
+              ? Math.round(payload.execTimeMs)
+              : prev.execTimeMs,
+        }));
+      },
+      onExit: (code) => {
+        if (activeWasmRunIdRef.current !== id || !termRef.current) return;
+        activeWasmRunIdRef.current = null;
+        setIsRunning(false);
+        const exitCode = typeof code === 'number' ? code : 0;
+        if (exitCode === 0) {
+          termRef.current.writeln('\r\n\x1b[32m[Process exited with code 0]\x1b[0m\r\n');
+        } else {
+          termRef.current.writeln(`\r\n\x1b[31m[Process exited with code ${exitCode}]\x1b[0m\r\n`);
+        }
+        termRef.current.scrollToBottom();
+      },
+    });
+  }, [wasmRunRequest]);
+
   const handleModeSwitch = (nextMode) => {
     setRuntimeMode(nextMode);
-    socket.emit('runtime:switch', { roomId, mode: nextMode });
+    onRuntimeModeChangeRef.current?.(nextMode);
+    setStats((prev) => ({
+      ...prev,
+      mode: nextMode,
+      cpu: nextMode === 'wasm' ? '--' : '0.0',
+      memMB: nextMode === 'wasm' ? null : 0,
+      execTimeMs: null,
+    }));
+    if (socket.connected) {
+      socket.emit('runtime:switch', { roomId, mode: nextMode });
+    }
   };
 
   const handleClear = () => {
+    activeWasmRunIdRef.current = null;
     termRef.current?.clear();
     setIsRunning(false);
     setStats((prev) => ({
       ...prev,
-      cpu: '0.0',
-      memMB: 0,
+      cpu: prev.mode === 'wasm' ? '--' : '0.0',
+      memMB: prev.mode === 'wasm' ? null : 0,
       execTimeMs: null,
     }));
   };
@@ -219,22 +315,21 @@ export default function TerminalPane({
         height: '100%',
         width: '100%',
         backgroundColor: '#181818',
-        color: '#d4d4d8',
-        borderTop: '1px solid #2e2e32',
+        color: '#e4e4e7',
         fontFamily: 'system-ui, -apple-system, sans-serif',
       }}
     >
-      {/* Terminal Toolbar & Telemetry Bar */}
+      {/* Header / Status Bar */}
       <div
         style={{
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
           padding: '6px 12px',
-          backgroundColor: '#202023',
+          backgroundColor: '#202022',
           borderBottom: '1px solid #2e2e32',
           fontSize: '12px',
-          gap: '12px',
+          flexShrink: 0,
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
@@ -318,9 +413,14 @@ export default function TerminalPane({
         {/* Telemetry & Actions */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
           <span style={{ color: '#a1a1aa' }}>
-            RAM: {stats.memMB}/{stats.memLimitMB} MB
+            RAM:{' '}
+            {stats.mode === 'wasm' || stats.memMB === null
+              ? '--'
+              : `${stats.memMB}/${stats.memLimitMB} MB`}
           </span>
-          <span style={{ color: '#a1a1aa' }}>CPU: {stats.cpu}%</span>
+          <span style={{ color: '#a1a1aa' }}>
+            CPU: {stats.mode === 'wasm' ? '--' : `${stats.cpu}%`}
+          </span>
           {stats.execTimeMs !== null && (
             <span style={{ color: '#38bdf8' }}>Exec: {stats.execTimeMs} ms</span>
           )}
