@@ -83,6 +83,7 @@ export default function App() {
 
   const [onlineUsers, setOnlineUsers] = useState([]);
   const [runtimeMode, setRuntimeMode] = useState("docker");
+  const [wasmRunRequest, setWasmRunRequest] = useState(null);
 
   const [files, setFiles] = useState(INITIAL_FILES);
   const [openTabNames, setOpenTabNames] = useState(["main.py", "index.js"]);
@@ -321,12 +322,25 @@ export default function App() {
 
   const handleRunCode = () => {
     const current = files.find((f) => f.name === activeFileName);
-    if (!current || !socket.connected) return;
+    if (!current) return;
+
+    if (runtimeMode === "wasm") {
+      setWasmRunRequest({
+        id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        filename: current.name,
+        language: current.language,
+        code: current.content,
+      });
+      return;
+    }
+
+    if (!socket.connected) return;
 
     socket.emit("code:run", {
       roomId,
       language: current.language,
       code: current.content,
+      filename: current.name,
       mode: runtimeMode,
     });
   };
@@ -863,7 +877,12 @@ export default function App() {
               borderTop: "1px solid #252b38",
             }}
           >
-            <TerminalPane roomId={roomId} username="Developer" />
+            <TerminalPane
+              roomId={roomId}
+              username="Developer"
+              wasmRunRequest={wasmRunRequest}
+              onRuntimeModeChange={setRuntimeMode}
+            />
           </div>
         </div>
       </div>
