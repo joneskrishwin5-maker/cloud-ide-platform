@@ -1,5 +1,6 @@
 const express = require('express');
 const { randomUUID } = require('crypto');
+const mongoose = require('mongoose');
 const Room = require('../models/Room');
 
 const router = express.Router();
@@ -132,6 +133,166 @@ router.get('/rooms', async (req, res) => {
   }
 });
 
+// Get Room History (Snapshot Listing)
+router.get('/rooms/:roomId/history', async (req, res) => {
+  try {
+    const { roomId } = req.params;
+
+    const room = await Room.findOne({ roomId }).select('history');
+
+    if (!room) {
+      return res.status(404).json({
+        success: false,
+        message: 'Room not found',
+      });
+    }
+
+    const snapshots = room.history
+      .slice()
+      .reverse()
+      .map((snapshot) => ({
+        snapshotId: snapshot._id,
+        savedAt: snapshot.savedAt,
+        fileCount: snapshot.files.length,
+        fileNames: snapshot.files.map((file) => file.name),
+      }));
+
+    res.status(200).json({
+      success: true,
+      count: snapshots.length,
+      snapshots,
+    });
+  } catch (error) {
+    console.error('Get room history error:', error.message);
+
+    res.status(500).json({
+      success: false,
+      message: 'Failed to fetch room history',
+    });
+  }
+});
+
+// Get Single Snapshot (Preview)
+router.get('/rooms/:roomId/history/:snapshotId', async (req, res) => {
+  try {
+    const { roomId, snapshotId } = req.params;
+
+    if (!mongoose.Types.ObjectId.isValid(snapshotId)) {
+  return res.status(400).json({
+    success: false,
+    message: 'Invalid snapshot ID',
+  });
+}
+
+    const room = await Room.findOne({ roomId }).select('history');
+
+    if (!room) {
+      return res.status(404).json({
+        success: false,
+        message: 'Room not found',
+      });
+    }
+
+    const snapshot = room.history.id(snapshotId);
+
+    if (!snapshot) {
+      return res.status(404).json({
+        success: false,
+        message: 'Snapshot not found',
+      });
+    }
+
+    res.status(200).json({
+      success: true,
+      message: 'Snapshot fetched successfully',
+      snapshot: {
+        snapshotId: snapshot._id,
+        savedAt: snapshot.savedAt,
+        files: snapshot.files,
+      },
+    });
+  } catch (error) {
+    console.error('Get snapshot error:', error.message);
+
+    res.status(500).json({
+      success: false,
+      message: 'Failed to fetch snapshot',
+    });
+  }
+});
+
+// Restore Room Snapshot
+router.post('/rooms/:roomId/history/:snapshotId/restore', async (req, res) => {
+  try {
+    const { roomId, snapshotId } = req.params;
+
+    if (!mongoose.Types.ObjectId.isValid(snapshotId)) {
+  return res.status(400).json({
+    success: false,
+    message: 'Invalid snapshot ID',
+  });
+}
+
+    const room = await Room.findOne({ roomId });
+
+    if (!room) {
+      return res.status(404).json({
+        success: false,
+        message: 'Room not found',
+      });
+    }
+
+    const snapshot = room.history.id(snapshotId);
+
+    if (!snapshot) {
+      return res.status(404).json({
+        success: false,
+        message: 'Snapshot not found',
+      });
+    }
+
+    // Copy selected snapshot files before modifying history
+    const restoredFiles = snapshot.files.map((file) => ({
+      name: file.name,
+      content: file.content,
+      language: file.language,
+    }));
+
+    // Save current files before restoring
+    room.history.push({
+      files: room.files.map((file) => ({
+        name: file.name,
+        content: file.content,
+        language: file.language,
+      })),
+      savedAt: new Date(),
+    });
+
+    // Keep only the latest 25 snapshots
+    if (room.history.length > 25) {
+      room.history = room.history.slice(-25);
+    }
+
+    // Restore selected snapshot
+    room.files = restoredFiles;
+
+    await room.save();
+
+    res.status(200).json({
+      success: true,
+      message: 'Snapshot restored successfully',
+      room,
+    });
+  } catch (error) {
+    console.error('Restore snapshot error:', error.message);
+
+    res.status(500).json({
+      success: false,
+      message: 'Failed to restore snapshot',
+    });
+  }
+});
+
 // Join / Load Room
 router.get('/rooms/:roomId', async (req, res) => {
   try {
@@ -193,6 +354,11 @@ router.put('/rooms/:roomId/files', async (req, res) => {
       })),
       savedAt: new Date(),
     });
+
+    // Keep only the latest 25 snapshots
+    if (room.history.length > 25) {
+      room.history = room.history.slice(-25);
+    }
 
     room.files = files;
     await room.save();
