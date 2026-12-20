@@ -12,6 +12,7 @@ const NANO_CPUS = 500000000; // 0.5 CPU
 const PIDS_LIMIT = 64;
 const EXEC_TIMEOUT_MS = 10000; // 10 seconds
 const TIMEOUT_EXIT_CODE = 124;
+const STOP_EXIT_CODE = 130;
 const TELEMETRY_POLL_INTERVAL_MS = 1000;
 
 const parsedConcurrency = Number.parseInt(
@@ -27,6 +28,18 @@ const docker = new Docker();
 
 /** @type {Map<string, SandboxContainerEntry>} */
 const activeContainers = new Map();
+
+/** @type {Map<string, ActiveExecutionRecord>} */
+const activeExecutions = new Map();
+
+/**
+ * @typedef {Object} ActiveExecutionRecord
+ * @property {string} roomId
+ * @property {string} executionRoomId
+ * @property {NodeJS.ReadableStream | null} stream
+ * @property {() => { roomId: string, executionRoomId: string, stopped: boolean }} cancel
+ * @property {Promise<void> | null} done
+ */
 
 /**
  * @typedef {Object} SandboxContainerEntry
@@ -632,18 +645,23 @@ async function executeCode(options = {}) {
     return { exitCode: 1, timedOut: false, execTimeMs };
   }
 
-  const executionRoomId =
+  const normalizedRoomId =
     typeof roomId === 'string' && roomId.trim().length > 0
       ? roomId.trim()
-      : `exec-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+      : null;
+
+  const executionRoomId = `exec-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
 
   let containerStarted = false;
   let timedOut = false;
+  let stopped = false;
   let exitCode = 1;
   let telemetryEmitted = false;
   let timeoutTimer = null;
   let statsInterval = null;
   let statsInFlight = false;
+  let finishStream = null;
+  let resolveDone = null;
 
   const stopTimers = () => {
     if (timeoutTimer) {
@@ -656,126 +674,218 @@ async function executeCode(options = {}) {
     }
   };
 
+  /** @type {ActiveExecutionRecord | null} */
+  let executionRecord = null;
+  if (normalizedRoomId) {
+    executionRecord = {
+      roomId: normalizedRoomId,
+      executionRoomId,
+      stream: null,
+      done: new Promise((resolve) => {
+        resolveDone = resolve;
+      }),
+      cancel() {
+        if (stopped || timedOut) {
+          return {
+            roomId: normalizedRoomId,
+            executionRoomId,
+            stopped: false,
+          };
+        }
+        stopped = true;
+        stopTimers();
+        emitStderr('\r\nExecution stopped by user.\r\n');
+        if (
+          executionRecord &&
+          executionRecord.stream &&
+          typeof executionRecord.stream.destroy === 'function'
+        ) {
+          executionRecord.stream.destroy();
+        }
+        if (typeof finishStream === 'function') {
+          finishStream();
+        }
+        return {
+          roomId: normalizedRoomId,
+          executionRoomId,
+          stopped: true,
+        };
+      },
+    };
+    activeExecutions.set(normalizedRoomId, executionRecord);
+  }
+
   try {
     const entry = await startContainer(executionRoomId);
     containerStarted = true;
 
-    statsInterval = setInterval(async () => {
-      if (statsInFlight || timedOut) return;
-      statsInFlight = true;
-      try {
-        const snapshot = await sampleContainerStats(entry.container, startedAt);
-        if (snapshot && !timedOut) {
-          telemetryEmitted = true;
-          emitTelemetry(snapshot);
-        }
-      } finally {
-        statsInFlight = false;
-      }
-    }, TELEMETRY_POLL_INTERVAL_MS);
-
-    const exec = await entry.container.exec({
-      Cmd: ['/bin/sh', '-c', spec.command],
-      AttachStdout: true,
-      AttachStderr: true,
-      Tty: false,
-    });
-
-    const stream = await exec.start({ Detach: false, Tty: false });
-
-    const stdoutDecoder = new StringDecoder('utf8');
-    const stderrDecoder = new StringDecoder('utf8');
-
-    const stdoutStream = new Writable({
-      write(chunk, _encoding, callback) {
-        const text = stdoutDecoder.write(chunk);
-        if (text) emitStdout(text);
-        callback();
-      },
-    });
-
-    const stderrStream = new Writable({
-      write(chunk, _encoding, callback) {
-        const text = stderrDecoder.write(chunk);
-        if (text) emitStderr(text);
-        callback();
-      },
-    });
-
-    const flushDecoders = () => {
-      const remOut = stdoutDecoder.end();
-      if (remOut) emitStdout(remOut);
-      const remErr = stderrDecoder.end();
-      if (remErr) emitStderr(remErr);
-    };
-
-    docker.modem.demuxStream(stream, stdoutStream, stderrStream);
-
-    await new Promise((resolve, reject) => {
-      let settled = false;
-
-      const finish = (err) => {
-        if (settled) return;
-        settled = true;
-        stopTimers();
-        flushDecoders();
-        if (err && !timedOut) {
-          reject(err);
-        } else {
-          resolve();
-        }
-      };
-
-      timeoutTimer = setTimeout(() => {
-        timedOut = true;
-        stopTimers();
-        emitStderr(
-          `\r\nExecution timed out after ${EXEC_TIMEOUT_MS / 1000} seconds.\r\n`
-        );
-        if (typeof stream.destroy === 'function') {
-          stream.destroy();
-        }
-        finish();
-      }, EXEC_TIMEOUT_MS);
-
-      stream.once('end', () => finish());
-      stream.once('close', () => finish());
-      stream.once('error', (streamErr) => finish(streamErr));
-    });
-
-    stopTimers();
-
-    if (!timedOut) {
-      const finalSnapshot = await sampleContainerStats(
+    if (stopped) {
+      const stopSnapshot = await sampleContainerStats(
         entry.container,
         startedAt
       );
-      if (finalSnapshot) {
-        telemetryEmitted = true;
-        emitTelemetry(finalSnapshot);
+      telemetryEmitted = true;
+      emitTelemetry(
+        stopSnapshot || {
+          ramMb: 0,
+          cpuPercent: 0,
+          execTimeMs: Math.max(0, Date.now() - startedAt),
+        }
+      );
+      exitCode = STOP_EXIT_CODE;
+    } else {
+      statsInterval = setInterval(async () => {
+        if (statsInFlight || timedOut || stopped) return;
+        statsInFlight = true;
+        try {
+          const snapshot = await sampleContainerStats(
+            entry.container,
+            startedAt
+          );
+          if (snapshot && !timedOut && !stopped) {
+            telemetryEmitted = true;
+            emitTelemetry(snapshot);
+          }
+        } finally {
+          statsInFlight = false;
+        }
+      }, TELEMETRY_POLL_INTERVAL_MS);
+
+      const exec = await entry.container.exec({
+        Cmd: ['/bin/sh', '-c', spec.command],
+        AttachStdout: true,
+        AttachStderr: true,
+        Tty: false,
+      });
+
+      const stream = await exec.start({ Detach: false, Tty: false });
+      if (executionRecord) {
+        executionRecord.stream = stream;
       }
 
-      const inspectData = await exec.inspect().catch(() => null);
-      exitCode =
-        inspectData && typeof inspectData.ExitCode === 'number'
-          ? inspectData.ExitCode
-          : 0;
-    } else {
-      exitCode = TIMEOUT_EXIT_CODE;
-    }
+      if (stopped) {
+        if (typeof stream.destroy === 'function') {
+          stream.destroy();
+        }
+        const stopSnapshot = await sampleContainerStats(
+          entry.container,
+          startedAt
+        );
+        telemetryEmitted = true;
+        emitTelemetry(
+          stopSnapshot || {
+            ramMb: 0,
+            cpuPercent: 0,
+            execTimeMs: Math.max(0, Date.now() - startedAt),
+          }
+        );
+        exitCode = STOP_EXIT_CODE;
+      } else {
+        const stdoutDecoder = new StringDecoder('utf8');
+        const stderrDecoder = new StringDecoder('utf8');
 
-    if (!telemetryEmitted) {
-      telemetryEmitted = true;
-      emitTelemetry({
-        ramMb: 0,
-        cpuPercent: 0,
-        execTimeMs: Math.max(0, Date.now() - startedAt),
-      });
+        const stdoutStream = new Writable({
+          write(chunk, _encoding, callback) {
+            const text = stdoutDecoder.write(chunk);
+            if (text) emitStdout(text);
+            callback();
+          },
+        });
+
+        const stderrStream = new Writable({
+          write(chunk, _encoding, callback) {
+            const text = stderrDecoder.write(chunk);
+            if (text) emitStderr(text);
+            callback();
+          },
+        });
+
+        const flushDecoders = () => {
+          const remOut = stdoutDecoder.end();
+          if (remOut) emitStdout(remOut);
+          const remErr = stderrDecoder.end();
+          if (remErr) emitStderr(remErr);
+        };
+
+        docker.modem.demuxStream(stream, stdoutStream, stderrStream);
+
+        await new Promise((resolve, reject) => {
+          let settled = false;
+
+          const finish = (err) => {
+            if (settled) return;
+            settled = true;
+            stopTimers();
+            flushDecoders();
+            if (err && !timedOut && !stopped) {
+              reject(err);
+            } else {
+              resolve();
+            }
+          };
+
+          finishStream = finish;
+
+          timeoutTimer = setTimeout(() => {
+            if (stopped) {
+              finish();
+              return;
+            }
+            timedOut = true;
+            stopTimers();
+            emitStderr(
+              `\r\nExecution timed out after ${EXEC_TIMEOUT_MS / 1000} seconds.\r\n`
+            );
+            if (typeof stream.destroy === 'function') {
+              stream.destroy();
+            }
+            finish();
+          }, EXEC_TIMEOUT_MS);
+
+          stream.once('end', () => finish());
+          stream.once('close', () => finish());
+          stream.once('error', (streamErr) => finish(streamErr));
+        });
+
+        stopTimers();
+
+        const finalSnapshot = await sampleContainerStats(
+          entry.container,
+          startedAt
+        );
+        if (finalSnapshot) {
+          telemetryEmitted = true;
+          emitTelemetry(finalSnapshot);
+        } else if (timedOut || stopped || !telemetryEmitted) {
+          telemetryEmitted = true;
+          emitTelemetry({
+            ramMb: 0,
+            cpuPercent: 0,
+            execTimeMs: Math.max(0, Date.now() - startedAt),
+          });
+        }
+
+        if (stopped) {
+          exitCode = STOP_EXIT_CODE;
+        } else if (timedOut) {
+          exitCode = TIMEOUT_EXIT_CODE;
+        } else {
+          const inspectData = await exec.inspect().catch(() => null);
+          exitCode =
+            inspectData && typeof inspectData.ExitCode === 'number'
+              ? inspectData.ExitCode
+              : 1;
+        }
+      }
     }
   } catch (err) {
     stopTimers();
-    exitCode = 1;
-    emitStderr(`${formatSandboxError(err)}\r\n`);
+    if (stopped) {
+      exitCode = STOP_EXIT_CODE;
+    } else {
+      exitCode = 1;
+      emitStderr(`${formatSandboxError(err)}\r\n`);
+    }
     if (!telemetryEmitted) {
       telemetryEmitted = true;
       emitTelemetry({
@@ -793,7 +903,17 @@ async function executeCode(options = {}) {
         );
       });
     }
+    if (
+      normalizedRoomId &&
+      executionRecord &&
+      activeExecutions.get(normalizedRoomId) === executionRecord
+    ) {
+      activeExecutions.delete(normalizedRoomId);
+    }
     emitExitOnce(exitCode);
+    if (typeof resolveDone === 'function') {
+      resolveDone();
+    }
   }
 
   return {
@@ -802,6 +922,34 @@ async function executeCode(options = {}) {
     execTimeMs: Math.max(0, Date.now() - startedAt),
   };
 }
+
+/**
+ * Stops/cancels the currently active code execution for the given roomId.
+ * Returns { roomId, stopped: false } without throwing if none is active.
+ *
+ * @param {string} roomId
+ * @returns {Promise<{ roomId: string | undefined, stopped: boolean, executionRoomId?: string }>}
+ */
+async function stopExecution(roomId) {
+  if (typeof roomId !== 'string' || roomId.trim().length === 0) {
+    return { roomId, stopped: false };
+  }
+
+  const normalizedRoomId = roomId.trim();
+  const record = activeExecutions.get(normalizedRoomId);
+  if (!record) {
+    return { roomId: normalizedRoomId, stopped: false };
+  }
+
+  const cancelResult = record.cancel();
+  if (record.done) {
+    await record.done.catch(() => {});
+  }
+
+  return cancelResult;
+}
+
+const cancelExecution = stopExecution;
 
 module.exports = {
   docker,
@@ -813,4 +961,6 @@ module.exports = {
   getQueueStatus,
   cleanupAll,
   executeCode,
+  stopExecution,
+  cancelExecution,
 };
