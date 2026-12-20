@@ -74,67 +74,122 @@ function setupSockets(io) {
     });
 
     // 3. Code execution bridge (Frontend -> Docker Sandbox -> Terminal)
-    socket.on('code:run', async ({ roomId, language, code = '', mode = 'docker' } = {}) => {
-      if (!roomId || !language) return;
+    socket.on(
+      'code:run',
+      async ({ roomId, language, code = '', mode = 'docker', filename, sender } = {}) => {
+        if (!roomId || !language) return;
 
-      if (mode === 'wasm') {
-        io.to(roomId).emit('terminal:output', {
-          stream: 'stdout',
-          data: '[WASM] Client-side execution mode active.\r\n',
-        });
-        io.to(roomId).emit('terminal:exit', { exitCode: 0 });
-        return;
+        const resolvedSender = sender || socket.data.username || 'Anonymous';
+        const meta = { filename, sender: resolvedSender };
+
+        if (mode === 'wasm') {
+          io.to(roomId).emit('terminal:output', {
+            stream: 'stdout',
+            data: '[WASM] Client-side execution mode active.\r\n',
+            ...meta,
+          });
+          io.to(roomId).emit('terminal:exit', { exitCode: 0, ...meta });
+          return;
+        }
+
+        const executeCode =
+          containerManager && typeof containerManager.executeCode === 'function'
+            ? containerManager.executeCode
+            : null;
+
+        if (!executeCode) {
+          io.to(roomId).emit('terminal:output', {
+            stream: 'stdout',
+            data: `[Lead Bridge] Received ${language} run request (${code.length} bytes). Waiting for Backend 2 executeCode() merge.\r\n`,
+            ...meta,
+          });
+          io.to(roomId).emit('terminal:telemetry', {
+            ramMb: 0,
+            cpuPercent: 0,
+            execTimeMs: 1,
+            ...meta,
+          });
+          io.to(roomId).emit('terminal:exit', { exitCode: 0, ...meta });
+          return;
+        }
+
+        const startedAt = Date.now();
+        try {
+          await executeCode({
+            roomId,
+            language,
+            code,
+            onStdout: (data) => {
+              io.to(roomId).emit('terminal:output', {
+                stream: 'stdout',
+                data,
+                ...meta,
+              });
+            },
+            onStderr: (data) => {
+              io.to(roomId).emit('terminal:output', {
+                stream: 'stderr',
+                data,
+                ...meta,
+              });
+            },
+            onTelemetry: ({ ramMb = 0, cpuPercent = 0, execTimeMs } = {}) => {
+              io.to(roomId).emit('terminal:telemetry', {
+                ramMb,
+                cpuPercent,
+                execTimeMs: execTimeMs ?? Date.now() - startedAt,
+                ...meta,
+              });
+            },
+            onExit: (exitCode = 0) => {
+              io.to(roomId).emit('terminal:exit', { exitCode, ...meta });
+            },
+          });
+        } catch (err) {
+          io.to(roomId).emit('terminal:output', {
+            stream: 'stderr',
+            data: `Execution error: ${err.message || 'Docker runner failed'}\r\n`,
+            ...meta,
+          });
+          io.to(roomId).emit('terminal:exit', { exitCode: 1, ...meta });
+        }
       }
+    );
 
-      const executeCode =
-        containerManager && typeof containerManager.executeCode === 'function'
-          ? containerManager.executeCode
+    const handleStopExecution = async ({ roomId, filename, sender } = {}) => {
+      if (!roomId) return;
+
+      const resolvedSender = sender || socket.data.username || 'Anonymous';
+      const stopExecution =
+        containerManager && typeof containerManager.stopExecution === 'function'
+          ? containerManager.stopExecution
           : null;
 
-      if (!executeCode) {
+      if (!stopExecution) {
         io.to(roomId).emit('terminal:output', {
-          stream: 'stdout',
-          data: `[Lead Bridge] Received ${language} run request (${code.length} bytes). Waiting for Backend 2 executeCode() merge.\r\n`,
+          stream: 'stderr',
+          data: 'Stop/cancel is not available on this server.\r\n',
+          filename,
+          sender: resolvedSender,
         });
-        io.to(roomId).emit('terminal:telemetry', {
-          ramMb: 0,
-          cpuPercent: 0,
-          execTimeMs: 1,
-        });
-        io.to(roomId).emit('terminal:exit', { exitCode: 0 });
         return;
       }
 
-      const startedAt = Date.now();
       try {
-        await executeCode({
-          language,
-          code,
-          onStdout: (data) => {
-            io.to(roomId).emit('terminal:output', { stream: 'stdout', data });
-          },
-          onStderr: (data) => {
-            io.to(roomId).emit('terminal:output', { stream: 'stderr', data });
-          },
-          onTelemetry: ({ ramMb = 0, cpuPercent = 0, execTimeMs } = {}) => {
-            io.to(roomId).emit('terminal:telemetry', {
-              ramMb,
-              cpuPercent,
-              execTimeMs: execTimeMs ?? Date.now() - startedAt,
-            });
-          },
-          onExit: (exitCode = 0) => {
-            io.to(roomId).emit('terminal:exit', { exitCode });
-          },
-        });
+        await stopExecution(roomId);
       } catch (err) {
         io.to(roomId).emit('terminal:output', {
           stream: 'stderr',
-          data: `Execution error: ${err.message || 'Docker runner failed'}\r\n`,
+          data: `Failed to stop execution: ${err.message || 'Unknown error'}\r\n`,
+          filename,
+          sender: resolvedSender,
         });
-        io.to(roomId).emit('terminal:exit', { exitCode: 1 });
       }
-    });
+    };
+
+    socket.on('code:stop', handleStopExecution);
+    socket.on('terminal:stop', handleStopExecution);
+    socket.on('code:cancel', handleStopExecution);
 
     // 4. Runtime mode & ping telemetry
     socket.on('runtime:switch', ({ roomId, mode } = {}) => {
