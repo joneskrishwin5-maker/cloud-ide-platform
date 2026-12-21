@@ -62,3 +62,28 @@ export function deleteRoomFile(roomId, fileName) {
     }
   );
 }
+
+// Week 3 Replay API helpers
+export function getRoomHistory(roomId) {
+  return request(`${API_BASE_URL}/${encodeURIComponent(roomId)}/history`, {
+    method: 'GET',
+  });
+}
+
+export function getRoomSnapshot(roomId, snapshotId) {
+  return request(
+    `${API_BASE_URL}/${encodeURIComponent(roomId)}/history/${encodeURIComponent(snapshotId)}`,
+    {
+      method: 'GET',
+    }
+  );
+}
+
+export function restoreRoomSnapshot(roomId, snapshotId) {
+  return request(
+    `${API_BASE_URL}/${encodeURIComponent(roomId)}/history/${encodeURIComponent(snapshotId)}/restore`,
+    {
+      method: 'POST',
+    }
+  );
+}

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import EditorPane from "./editor/EditorPane";
 import TerminalPane from "./terminal/TerminalPane";
+import ReplayDrawer from "./components/ReplayDrawer";
 import socket from "./shared/socket";
 import {
   addRoomFile,
@@ -41,7 +42,9 @@ function loadRecentRooms() {
     if (!raw) return ["demo-room"];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed) || parsed.length === 0) return ["demo-room"];
-    return parsed.filter((id) => typeof id === "string" && id.trim()).slice(0, MAX_RECENT_ROOMS);
+    return parsed
+      .filter((id) => typeof id === "string" && id.trim())
+      .slice(0, MAX_RECENT_ROOMS);
   } catch {
     return ["demo-room"];
   }
@@ -91,6 +94,8 @@ export default function App() {
   const [isCreatingFile, setIsCreatingFile] = useState(false);
   const [newFileName, setNewFileName] = useState("");
 
+  const [isReplayOpen, setIsReplayOpen] = useState(false);
+
   const [roomStatus, setRoomStatus] = useState("idle"); // idle | loading | synced | error
   const [saveStatus, setSaveStatus] = useState("Saved"); // Saved | Saving... | Unsaved | Error
 
@@ -111,7 +116,6 @@ export default function App() {
     });
   }, []);
 
-  // Sync ?room= URL parameter and recent rooms whenever roomId changes
   useEffect(() => {
     const url = new URL(window.location.href);
     url.searchParams.set("room", roomId);
@@ -120,7 +124,6 @@ export default function App() {
     recordRecentRoom(roomId);
   }, [roomId, recordRecentRoom]);
 
-  // Load room data from backend API and join socket room
   const loadRoomAndJoin = useCallback(
     async (targetRoomId, { createIfMissing = false } = {}) => {
       setRoomStatus("loading");
@@ -150,12 +153,14 @@ export default function App() {
         setRoomStatus("synced");
         setSaveStatus("Saved");
       } catch {
-        // Backend room endpoint not yet created or unreachable -> keep local state working
         setRoomStatus("idle");
       }
 
       if (socket.connected) {
-        socket.emit("room:join", { roomId: targetRoomId, username: "Developer" });
+        socket.emit("room:join", {
+          roomId: targetRoomId,
+          username: "Developer",
+        });
       }
     },
     []
@@ -165,7 +170,6 @@ export default function App() {
     loadRoomAndJoin(roomId);
   }, [roomId, loadRoomAndJoin]);
 
-  // Listen for collaborative updates, room users, and runtime mode
   useEffect(() => {
     const handleConnect = () => {
       socket.emit("room:join", { roomId, username: "Developer" });
@@ -269,6 +273,42 @@ export default function App() {
       setSaveStatus("Error");
     }
   };
+
+  const handleSnapshotRestored = useCallback(
+    async (restoreResponse) => {
+      let restoredFiles = normalizeRoomFiles(restoreResponse);
+      if (!restoredFiles) {
+        try {
+          const freshRoom = await getRoom(roomId);
+          restoredFiles = normalizeRoomFiles(freshRoom);
+        } catch {
+          restoredFiles = null;
+        }
+      }
+
+      if (restoredFiles && restoredFiles.length > 0) {
+        setFiles(restoredFiles);
+        const names = restoredFiles.map((f) => f.name);
+        setOpenTabNames(names.slice(0, 4));
+        setActiveFileName((prev) =>
+          prev && names.includes(prev) ? prev : names[0]
+        );
+        setRoomStatus("synced");
+        setSaveStatus("Saved");
+
+        if (socket.connected) {
+          restoredFiles.forEach((file) => {
+            socket.emit("code:change", {
+              roomId,
+              fileName: file.name,
+              content: file.content,
+            });
+          });
+        }
+      }
+    },
+    [roomId]
+  );
 
   const handleOpenFile = (fileName) => {
     if (!openTabNames.includes(fileName)) {
@@ -400,7 +440,7 @@ export default function App() {
         overflow: "hidden",
       }}
     >
-      {/* Top Toolbar */}
+      {/* Top Toolbar - responsive single-row alignment on narrow/half screens */}
       <header
         style={{
           minHeight: "48px",
@@ -410,19 +450,30 @@ export default function App() {
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
-          padding: "0 14px",
-          gap: "12px",
+          padding: "0 12px",
+          gap: "10px",
+          flexWrap: "nowrap",
+          overflowX: "auto",
         }}
       >
         <div
           style={{
             display: "flex",
             alignItems: "center",
-            gap: "10px",
-            flexWrap: "wrap",
+            gap: "8px",
+            minWidth: 0,
+            flex: "1 1 auto",
+            flexWrap: "nowrap",
           }}
         >
-          <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "7px",
+              flexShrink: 0,
+            }}
+          >
             <span
               style={{
                 width: "9px",
@@ -430,6 +481,7 @@ export default function App() {
                 borderRadius: "50%",
                 backgroundColor: "#3b82f6",
                 boxShadow: "0 0 8px rgba(59, 130, 246, 0.7)",
+                flexShrink: 0,
               }}
             />
             <span
@@ -438,6 +490,7 @@ export default function App() {
                 fontSize: "14px",
                 letterSpacing: "-0.01em",
                 color: "#f8fafc",
+                whiteSpace: "nowrap",
               }}
             >
               Cloud IDE Platform
@@ -446,7 +499,12 @@ export default function App() {
 
           <form
             onSubmit={handleJoinRoom}
-            style={{ display: "flex", alignItems: "center", gap: "6px" }}
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "5px",
+              flexShrink: 0,
+            }}
           >
             <input
               type="text"
@@ -454,8 +512,8 @@ export default function App() {
               onChange={(e) => setRoomInput(e.target.value)}
               placeholder="Room ID"
               style={{
-                width: "136px",
-                padding: "5px 9px",
+                width: "118px",
+                padding: "5px 8px",
                 fontSize: "12px",
                 fontFamily: "monospace",
                 backgroundColor: "#0f1116",
@@ -468,7 +526,7 @@ export default function App() {
             <button
               type="submit"
               style={{
-                padding: "5px 11px",
+                padding: "5px 10px",
                 fontSize: "12px",
                 fontWeight: 500,
                 backgroundColor: "#212734",
@@ -476,6 +534,7 @@ export default function App() {
                 border: "1px solid #323b4e",
                 borderRadius: "6px",
                 cursor: "pointer",
+                whiteSpace: "nowrap",
               }}
             >
               Join
@@ -484,7 +543,7 @@ export default function App() {
               type="button"
               onClick={handleCreateNewRoom}
               style={{
-                padding: "5px 11px",
+                padding: "5px 10px",
                 fontSize: "12px",
                 fontWeight: 600,
                 backgroundColor: "#2563eb",
@@ -492,6 +551,7 @@ export default function App() {
                 border: "none",
                 borderRadius: "6px",
                 cursor: "pointer",
+                whiteSpace: "nowrap",
               }}
             >
               + New Room
@@ -510,6 +570,8 @@ export default function App() {
               border: `1px solid ${saveBadgeStyle.border}`,
               borderRadius: "6px",
               cursor: "pointer",
+              whiteSpace: "nowrap",
+              flexShrink: 0,
             }}
           >
             Save ({saveStatus})
@@ -524,19 +586,28 @@ export default function App() {
               backgroundColor: "#142720",
               color: "#4ade80",
               border: "1px solid #224437",
+              whiteSpace: "nowrap",
+              flexShrink: 0,
             }}
           >
             {onlineUsers.length || 1} online • {roomStatus}
           </span>
         </div>
 
-        <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: "8px",
+            flexShrink: 0,
+          }}
+        >
           <button
             type="button"
             onClick={handleRunCode}
             disabled={!activeFile}
             style={{
-              padding: "6px 14px",
+              padding: "6px 12px",
               backgroundColor: activeFile ? "#16a34a" : "#222733",
               color: activeFile ? "#ffffff" : "#6b7280",
               border: "none",
@@ -544,6 +615,8 @@ export default function App() {
               fontSize: "12px",
               fontWeight: 600,
               cursor: activeFile ? "pointer" : "not-allowed",
+              whiteSpace: "nowrap",
+              flexShrink: 0,
             }}
           >
             ▶ Run ({runtimeMode.toUpperCase()})
@@ -551,17 +624,19 @@ export default function App() {
 
           <button
             type="button"
-            disabled
-            title="Reserved for Week 3 time-travel replay"
+            onClick={() => setIsReplayOpen(true)}
+            title="Open revision history & time-travel replay"
             style={{
               padding: "6px 12px",
-              backgroundColor: "#1c202a",
-              color: "#6b7280",
-              border: "1px solid #2b3242",
+              backgroundColor: "#1e293b",
+              color: "#93c5fd",
+              border: "1px solid #3b82f6",
               borderRadius: "6px",
               fontSize: "12px",
               fontWeight: 600,
-              cursor: "not-allowed",
+              cursor: "pointer",
+              whiteSpace: "nowrap",
+              flexShrink: 0,
             }}
           >
             Replay
@@ -675,20 +750,20 @@ export default function App() {
               whiteSpace: "nowrap",
             }}
           >
-            Clear History
+            Clear history
           </button>
         )}
       </div>
 
-      {/* Main Split Workspace */}
-      <div style={{ display: "flex", flex: 1, minHeight: 0, overflow: "hidden" }}>
-        {/* Left File Tree */}
+      {/* Workspace */}
+      <div style={{ display: "flex", flex: 1, minHeight: 0 }}>
+        {/* File Explorer */}
         <aside
           style={{
             width: "220px",
             flexShrink: 0,
-            backgroundColor: "#141821",
-            borderRight: "1px solid #252b38",
+            backgroundColor: "#141820",
+            borderRight: "1px solid #242a37",
             display: "flex",
             flexDirection: "column",
           }}
@@ -696,32 +771,37 @@ export default function App() {
           <div
             style={{
               padding: "10px 12px",
-              fontSize: "11px",
-              fontWeight: 700,
-              letterSpacing: "0.08em",
-              color: "#8b94a8",
-              borderBottom: "1px solid #202634",
+              borderBottom: "1px solid #222836",
               display: "flex",
               alignItems: "center",
               justifyContent: "space-between",
             }}
           >
-            <span>EXPLORER</span>
+            <span
+              style={{
+                fontSize: "11px",
+                fontWeight: 700,
+                letterSpacing: "0.06em",
+                color: "#94a3b8",
+                textTransform: "uppercase",
+              }}
+            >
+              Files
+            </span>
             <button
               type="button"
               onClick={() => setIsCreatingFile((prev) => !prev)}
               style={{
-                background: "#1e2433",
-                color: "#f1f5f9",
-                border: "1px solid #323b4e",
-                borderRadius: "5px",
-                padding: "2px 8px",
+                padding: "2px 7px",
                 fontSize: "11px",
-                fontWeight: 600,
+                backgroundColor: "#1f2533",
+                color: "#cbd5e1",
+                border: "1px solid #30394d",
+                borderRadius: "4px",
                 cursor: "pointer",
               }}
             >
-              + New
+              + File
             </button>
           </div>
 
@@ -729,41 +809,40 @@ export default function App() {
             <form
               onSubmit={handleCreateFile}
               style={{
+                padding: "8px",
+                borderBottom: "1px solid #222836",
                 display: "flex",
-                gap: "5px",
-                padding: "8px 10px",
-                borderBottom: "1px solid #202634",
-                backgroundColor: "#181d28",
+                gap: "4px",
               }}
             >
               <input
                 type="text"
-                placeholder="file.py or app.js"
                 value={newFileName}
                 onChange={(e) => setNewFileName(e.target.value)}
+                placeholder="app.py"
                 autoFocus
                 style={{
                   flex: 1,
                   minWidth: 0,
-                  padding: "4px 7px",
-                  fontSize: "12px",
+                  padding: "4px 6px",
+                  fontSize: "11.5px",
+                  fontFamily: "monospace",
                   backgroundColor: "#0f1116",
-                  color: "#fff",
-                  border: "1px solid #3b82f6",
-                  borderRadius: "5px",
+                  color: "#f8fafc",
+                  border: "1px solid #334155",
+                  borderRadius: "4px",
                   outline: "none",
                 }}
               />
               <button
                 type="submit"
                 style={{
-                  padding: "4px 9px",
+                  padding: "4px 7px",
                   fontSize: "11px",
-                  fontWeight: 600,
                   backgroundColor: "#2563eb",
                   color: "#fff",
                   border: "none",
-                  borderRadius: "5px",
+                  borderRadius: "4px",
                   cursor: "pointer",
                 }}
               >
@@ -772,96 +851,79 @@ export default function App() {
             </form>
           )}
 
-          <div style={{ padding: "6px 0", overflowY: "auto", flex: 1 }}>
-            {files.length === 0 ? (
-              <div
-                style={{
-                  padding: "16px 14px",
-                  fontSize: "12px",
-                  color: "#6b7387",
-                }}
-              >
-                No files in room. Click <strong>+ New</strong> to add one.
-              </div>
-            ) : (
-              files.map((file) => {
-                const isSelected = file.name === activeFileName;
-                const isHovered = hoveredFileName === file.name;
-                return (
-                  <div
-                    key={file.name}
-                    onClick={() => handleOpenFile(file.name)}
-                    onMouseEnter={() => setHoveredFileName(file.name)}
-                    onMouseLeave={() => setHoveredFileName(null)}
+          <div style={{ flex: 1, overflowY: "auto", padding: "6px" }}>
+            {files.map((file) => {
+              const isActive = file.name === activeFileName;
+              const isHovered = file.name === hoveredFileName;
+              return (
+                <div
+                  key={file.name}
+                  onClick={() => handleOpenFile(file.name)}
+                  onMouseEnter={() => setHoveredFileName(file.name)}
+                  onMouseLeave={() => setHoveredFileName(null)}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    padding: "6px 8px",
+                    marginBottom: "2px",
+                    borderRadius: "5px",
+                    fontSize: "12px",
+                    fontFamily: "monospace",
+                    cursor: "pointer",
+                    backgroundColor: isActive
+                      ? "#1d2a44"
+                      : isHovered
+                      ? "#1b202b"
+                      : "transparent",
+                    color: isActive ? "#93c5fd" : "#cbd5e1",
+                  }}
+                >
+                  <span
                     style={{
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      padding: "7px 10px 7px 12px",
-                      cursor: "pointer",
-                      fontSize: "12.5px",
-                      fontFamily: "monospace",
-                      backgroundColor: isSelected
-                        ? "#1f2738"
-                        : isHovered
-                        ? "#191e2b"
-                        : "transparent",
-                      color: isSelected ? "#ffffff" : "#cbd5e1",
-                      borderLeft: isSelected
-                        ? "2px solid #3b82f6"
-                        : "2px solid transparent",
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      whiteSpace: "nowrap",
                     }}
                   >
-                    <span
-                      style={{
-                        overflow: "hidden",
-                        textOverflow: "ellipsis",
-                        whiteSpace: "nowrap",
-                      }}
-                    >
-                      {file.name}
-                    </span>
-
-                    <button
-                      type="button"
-                      title={`Delete ${file.name}`}
-                      onClick={(e) => handleDeleteFile(e, file.name)}
-                      style={{
-                        opacity: isHovered || isSelected ? 0.85 : 0.35,
-                        background: "transparent",
-                        border: "none",
-                        color: "#f87171",
-                        cursor: "pointer",
-                        fontSize: "13px",
-                        lineHeight: 1,
-                        padding: "1px 4px",
-                        borderRadius: "4px",
-                      }}
-                    >
-                      ×
-                    </button>
-                  </div>
-                );
-              })
-            )}
+                    {file.name}
+                  </span>
+                  <button
+                    type="button"
+                    title={`Delete ${file.name}`}
+                    onClick={(e) => handleDeleteFile(e, file.name)}
+                    style={{
+                      background: "transparent",
+                      border: "none",
+                      color: "#94a3b8",
+                      cursor: "pointer",
+                      fontSize: "12px",
+                      lineHeight: 1,
+                      padding: "0 2px",
+                    }}
+                  >
+                    ×
+                  </button>
+                </div>
+              );
+            })}
           </div>
         </aside>
 
-        {/* Right Side: Editor Pane + Live Terminal Pane */}
-        <div
+        {/* Editor + Terminal */}
+        <main
           style={{
             flex: 1,
             minWidth: 0,
             display: "flex",
             flexDirection: "column",
-            overflow: "hidden",
           }}
         >
-          <div style={{ flex: 7, minHeight: 0, overflow: "hidden" }}>
+          <div style={{ flex: 1, minHeight: 0 }}>
             <EditorPane
               openFiles={openFiles}
               activeFile={activeFile}
-              onSelectTab={setActiveFileName}
+              onSelectTab={handleOpenFile}
               onCloseTab={handleCloseTab}
               onCodeChange={handleCodeChange}
             />
@@ -869,23 +931,27 @@ export default function App() {
 
           <div
             style={{
-              flex: 3,
-              minHeight: "180px",
-              overflow: "hidden",
-              display: "flex",
-              flexDirection: "column",
-              borderTop: "1px solid #252b38",
+              height: "230px",
+              flexShrink: 0,
+              borderTop: "1px solid #242a37",
             }}
           >
             <TerminalPane
               roomId={roomId}
-              username="Developer"
-              wasmRunRequest={wasmRunRequest}
+              runtimeMode={runtimeMode}
               onRuntimeModeChange={setRuntimeMode}
+              wasmRunRequest={wasmRunRequest}
             />
           </div>
-        </div>
+        </main>
       </div>
+
+      <ReplayDrawer
+        isOpen={isReplayOpen}
+        onClose={() => setIsReplayOpen(false)}
+        roomId={roomId}
+        onRestored={handleSnapshotRestored}
+      />
     </div>
   );
 }
