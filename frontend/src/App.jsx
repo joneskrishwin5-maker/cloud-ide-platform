@@ -295,6 +295,16 @@ export default function App() {
         );
         setRoomStatus("synced");
         setSaveStatus("Saved");
+
+        if (socket.connected) {
+          restoredFiles.forEach((file) => {
+            socket.emit("code:change", {
+              roomId,
+              fileName: file.name,
+              content: file.content,
+            });
+          });
+        }
       }
     },
     [roomId]
@@ -915,7 +925,7 @@ export default function App() {
               activeFile={activeFile}
               onSelectTab={handleOpenFile}
               onCloseTab={handleCloseTab}
-              onChangeCode={handleCodeChange}
+              onCodeChange={handleCodeChange}
             />
           </div>
 
