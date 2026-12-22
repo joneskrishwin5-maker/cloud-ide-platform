@@ -96,6 +96,24 @@ self.onmessage = async (event) => {
 let pyWorker = null;
 let pyWorkerUrl = null;
 let pyRunCounter = 0;
+let activeWasmCancel = null;
+
+function registerActiveWasmCancel(cancelFn) {
+  activeWasmCancel = cancelFn;
+  return () => {
+    if (activeWasmCancel === cancelFn) {
+      activeWasmCancel = null;
+    }
+  };
+}
+
+export function stopWasmExecution(reason = '[WASM Stopped] Execution stopped by user.\n') {
+  if (!activeWasmCancel) return false;
+  const cancelFn = activeWasmCancel;
+  activeWasmCancel = null;
+  cancelFn(reason);
+  return true;
+}
 
 function resetPythonWorker() {
   if (pyWorker) {
@@ -137,11 +155,13 @@ function runJavaScriptInWorker({ code, timeoutMs, onStdout, onStderr, onTelemetr
     let startedAt = performance.now();
     let timer = null;
     let settled = false;
+    let unregisterCancel = () => {};
 
     const finish = (exitCode) => {
       if (settled) return;
       settled = true;
       if (timer) clearTimeout(timer);
+      unregisterCancel();
       const execTimeMs = Math.max(0, Math.round(performance.now() - startedAt));
       worker.terminate();
       URL.revokeObjectURL(url);
@@ -149,6 +169,12 @@ function runJavaScriptInWorker({ code, timeoutMs, onStdout, onStderr, onTelemetr
       onExit?.(exitCode);
       resolve({ stdout, stderr, exitCode, execTimeMs });
     };
+
+    unregisterCancel = registerActiveWasmCancel((reason) => {
+      stderr += reason;
+      onStderr?.(reason);
+      finish(130);
+    });
 
     const armTimeout = () => {
       if (timer) clearTimeout(timer);
@@ -198,6 +224,7 @@ function runPythonInWorker({ code, timeoutMs, onStdout, onStderr, onTelemetry, o
     let startedAt = performance.now();
     let timer = null;
     let settled = false;
+    let unregisterCancel = () => {};
 
     const cleanupListeners = () => {
       worker.removeEventListener('message', handleMessage);
@@ -208,6 +235,7 @@ function runPythonInWorker({ code, timeoutMs, onStdout, onStderr, onTelemetry, o
       if (settled) return;
       settled = true;
       if (timer) clearTimeout(timer);
+      unregisterCancel();
       cleanupListeners();
       const execTimeMs = Math.max(0, Math.round(performance.now() - startedAt));
       if (killWorker) resetPythonWorker();
@@ -215,6 +243,12 @@ function runPythonInWorker({ code, timeoutMs, onStdout, onStderr, onTelemetry, o
       onExit?.(exitCode);
       resolve({ stdout, stderr, exitCode, execTimeMs });
     };
+
+    unregisterCancel = registerActiveWasmCancel((reason) => {
+      stderr += reason;
+      onStderr?.(reason);
+      finish(130, true);
+    });
 
     const handleMessage = (event) => {
       const { type, data, exitCode, runId: msgRunId } = event.data || {};

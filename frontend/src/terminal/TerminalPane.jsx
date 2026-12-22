@@ -1,30 +1,45 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
 import socket from '../shared/socket';
-import { runInWasm } from '../services/wasmRunner';
+import { runInWasm, stopWasmExecution } from '../services/wasmRunner';
+
+const DOCKER_STOP_FALLBACK_MS = 5000;
 
 export default function TerminalPane({
   roomId = 'demo-room',
   username = 'Developer',
   wasmRunRequest = null,
+  dockerRunRequest = null,
+  stopRequest = null,
   onRuntimeModeChange,
+  onExecutionStateChange,
 }) {
   const containerRef = useRef(null);
   const termRef = useRef(null);
   const fitAddonRef = useRef(null);
   const onRuntimeModeChangeRef = useRef(onRuntimeModeChange);
+  const onExecutionStateChangeRef = useRef(onExecutionStateChange);
   const lastHandledWasmIdRef = useRef(null);
+  const lastHandledDockerIdRef = useRef(null);
+  const lastHandledStopIdRef = useRef(null);
   const activeWasmRunIdRef = useRef(null);
+  const isStoppingRef = useRef(false);
+  const dockerStopTimerRef = useRef(null);
 
   useEffect(() => {
     onRuntimeModeChangeRef.current = onRuntimeModeChange;
   }, [onRuntimeModeChange]);
 
+  useEffect(() => {
+    onExecutionStateChangeRef.current = onExecutionStateChange;
+  }, [onExecutionStateChange]);
+
   const [connected, setConnected] = useState(socket.connected);
   const [runtimeMode, setRuntimeMode] = useState('docker');
   const [isRunning, setIsRunning] = useState(false);
+  const [isStopping, setIsStopping] = useState(false);
   const [latencyMs, setLatencyMs] = useState(null);
   const [stats, setStats] = useState({
     cpu: '0.0',
@@ -33,6 +48,23 @@ export default function TerminalPane({
     execTimeMs: null,
     mode: 'docker',
   });
+
+  const clearDockerStopTimer = useCallback(() => {
+    if (dockerStopTimerRef.current) {
+      clearTimeout(dockerStopTimerRef.current);
+      dockerStopTimerRef.current = null;
+    }
+  }, []);
+
+  const updateExecState = useCallback((running, stopping) => {
+    isStoppingRef.current = stopping;
+    setIsRunning(running);
+    setIsStopping(stopping);
+    onExecutionStateChangeRef.current?.({
+      isRunning: running,
+      isStopping: stopping,
+    });
+  }, []);
 
   useEffect(() => {
     const term = new Terminal({
@@ -77,7 +109,10 @@ export default function TerminalPane({
 
     const handleDisconnect = () => {
       setConnected(false);
-      setIsRunning(false);
+      clearDockerStopTimer();
+      if (!activeWasmRunIdRef.current) {
+        updateExecState(false, false);
+      }
     };
 
     const handleTerminalOutput = (payload) => {
@@ -86,7 +121,8 @@ export default function TerminalPane({
       const stream = isObj ? payload.stream : 'stdout';
       if (!text) return;
 
-      setIsRunning(true);
+      // Preserve isStopping so trailing "Execution stopped by user." keeps the button disabled until exit.
+      updateExecState(true, isStoppingRef.current);
       if (stream === 'stderr') {
         term.write(`\x1b[31m${text}\x1b[0m`);
       } else {
@@ -117,7 +153,8 @@ export default function TerminalPane({
 
     const handleTerminalExit = (payload = {}) => {
       const code = payload?.exitCode ?? 0;
-      setIsRunning(false);
+      clearDockerStopTimer();
+      updateExecState(false, false);
       if (code === 0) {
         term.writeln('\r\n\x1b[32m[Process exited with code 0]\x1b[0m\r\n');
       } else {
@@ -128,7 +165,8 @@ export default function TerminalPane({
 
     const handleRunStarted = (payload = {}) => {
       const fileLabel = payload?.filename || payload?.fileName;
-      setIsRunning(true);
+      clearDockerStopTimer();
+      updateExecState(true, false);
       if (fileLabel) {
         term.writeln(`\x1b[90m[Running ${fileLabel}]\x1b[0m`);
       } else {
@@ -209,7 +247,12 @@ export default function TerminalPane({
     }, 5000);
 
     return () => {
-      activeWasmRunIdRef.current = null;
+      clearDockerStopTimer();
+      if (activeWasmRunIdRef.current) {
+        activeWasmRunIdRef.current = null;
+        stopWasmExecution();
+      }
+      updateExecState(false, false);
       clearInterval(pingInterval);
       resizeObserver.disconnect();
       onDataDisposable.dispose();
@@ -223,7 +266,70 @@ export default function TerminalPane({
       socket.off('runtime:mode', handleRuntimeMode);
       term.dispose();
     };
-  }, [roomId, username]);
+  }, [roomId, username, clearDockerStopTimer, updateExecState]);
+
+  // Mark Docker execution active immediately on Run (covers silent infinite loops)
+  useEffect(() => {
+    if (!dockerRunRequest || !termRef.current) return;
+    if (lastHandledDockerIdRef.current === dockerRunRequest.id) return;
+    lastHandledDockerIdRef.current = dockerRunRequest.id;
+
+    const { filename = 'untitled' } = dockerRunRequest;
+    clearDockerStopTimer();
+    updateExecState(true, false);
+    termRef.current.writeln(`\x1b[90m[Running ${filename}]\x1b[0m`);
+    termRef.current.scrollToBottom();
+  }, [dockerRunRequest, clearDockerStopTimer, updateExecState]);
+
+  // Stop/Cancel active WASM worker or Docker container execution
+  useEffect(() => {
+    if (!stopRequest || !termRef.current) return;
+    if (lastHandledStopIdRef.current === stopRequest.id) return;
+    lastHandledStopIdRef.current = stopRequest.id;
+
+    // Terminate local WASM worker first even if the UI toggle was switched mid-run
+    if (activeWasmRunIdRef.current) {
+      updateExecState(true, true);
+      const stopped = stopWasmExecution();
+      if (!stopped) {
+        activeWasmRunIdRef.current = null;
+        updateExecState(false, false);
+      }
+      return;
+    }
+
+    if (!socket.connected) {
+      clearDockerStopTimer();
+      updateExecState(false, false);
+      termRef.current.writeln(
+        '\x1b[90m[offline] backend not connected — cannot stop remote execution\x1b[0m'
+      );
+      termRef.current.scrollToBottom();
+      return;
+    }
+
+    updateExecState(true, true);
+    termRef.current.writeln('\x1b[90m[Stopping execution...]\x1b[0m');
+    termRef.current.scrollToBottom();
+
+    socket.emit('code:stop', {
+      roomId,
+      filename: stopRequest.filename,
+      sender: username,
+    });
+
+    clearDockerStopTimer();
+    dockerStopTimerRef.current = setTimeout(() => {
+      dockerStopTimerRef.current = null;
+      if (isStoppingRef.current && !activeWasmRunIdRef.current) {
+        updateExecState(false, false);
+        termRef.current?.writeln(
+          '\x1b[90m[No active server execution remaining]\x1b[0m'
+        );
+        termRef.current?.scrollToBottom();
+      }
+    }, DOCKER_STOP_FALLBACK_MS);
+  }, [stopRequest, roomId, username, clearDockerStopTimer, updateExecState]);
 
   // Execute code locally in browser WASM / Web Worker when triggered
   useEffect(() => {
@@ -234,7 +340,8 @@ export default function TerminalPane({
     const { id, filename = 'untitled', language, code = '' } = wasmRunRequest;
     activeWasmRunIdRef.current = id;
 
-    setIsRunning(true);
+    clearDockerStopTimer();
+    updateExecState(true, false);
     termRef.current.writeln(`\x1b[36m[Running ${filename}]\x1b[0m`);
     termRef.current.scrollToBottom();
 
@@ -268,7 +375,7 @@ export default function TerminalPane({
       onExit: (code) => {
         if (activeWasmRunIdRef.current !== id || !termRef.current) return;
         activeWasmRunIdRef.current = null;
-        setIsRunning(false);
+        updateExecState(false, false);
         const exitCode = typeof code === 'number' ? code : 0;
         if (exitCode === 0) {
           termRef.current.writeln('\r\n\x1b[32m[Process exited with code 0]\x1b[0m\r\n');
@@ -278,7 +385,7 @@ export default function TerminalPane({
         termRef.current.scrollToBottom();
       },
     });
-  }, [wasmRunRequest]);
+  }, [wasmRunRequest, clearDockerStopTimer, updateExecState]);
 
   const handleModeSwitch = (nextMode) => {
     setRuntimeMode(nextMode);
@@ -296,9 +403,13 @@ export default function TerminalPane({
   };
 
   const handleClear = () => {
-    activeWasmRunIdRef.current = null;
+    clearDockerStopTimer();
+    if (activeWasmRunIdRef.current) {
+      activeWasmRunIdRef.current = null;
+      stopWasmExecution();
+    }
     termRef.current?.clear();
-    setIsRunning(false);
+    updateExecState(false, false);
     setStats((prev) => ({
       ...prev,
       cpu: prev.mode === 'wasm' ? '--' : '0.0',
@@ -367,12 +478,14 @@ export default function TerminalPane({
                 padding: '2px 8px',
                 borderRadius: '999px',
                 fontSize: '11px',
-                backgroundColor: 'rgba(245, 158, 11, 0.16)',
-                color: '#fbbf24',
+                backgroundColor: isStopping
+                  ? 'rgba(239, 68, 68, 0.18)'
+                  : 'rgba(245, 158, 11, 0.16)',
+                color: isStopping ? '#f87171' : '#fbbf24',
                 fontWeight: 500,
               }}
             >
-              Running...
+              {isStopping ? 'Stopping...' : 'Running...'}
             </span>
           )}
 

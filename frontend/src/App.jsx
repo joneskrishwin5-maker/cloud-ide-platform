@@ -87,6 +87,12 @@ export default function App() {
   const [onlineUsers, setOnlineUsers] = useState([]);
   const [runtimeMode, setRuntimeMode] = useState("docker");
   const [wasmRunRequest, setWasmRunRequest] = useState(null);
+  const [dockerRunRequest, setDockerRunRequest] = useState(null);
+  const [stopRequest, setStopRequest] = useState(null);
+  const [execState, setExecState] = useState({
+    isRunning: false,
+    isStopping: false,
+  });
 
   const [files, setFiles] = useState(INITIAL_FILES);
   const [openTabNames, setOpenTabNames] = useState(["main.py", "index.js"]);
@@ -360,13 +366,25 @@ export default function App() {
     }
   };
 
+  const handleExecutionStateChange = useCallback((next = {}) => {
+    const nextRunning = Boolean(next.isRunning);
+    const nextStopping = Boolean(next.isStopping);
+    setExecState((prev) =>
+      prev.isRunning === nextRunning && prev.isStopping === nextStopping
+        ? prev
+        : { isRunning: nextRunning, isStopping: nextStopping }
+    );
+  }, []);
+
   const handleRunCode = () => {
     const current = files.find((f) => f.name === activeFileName);
-    if (!current) return;
+    if (!current || execState.isRunning) return;
+
+    const reqId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
     if (runtimeMode === "wasm") {
       setWasmRunRequest({
-        id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        id: reqId,
         filename: current.name,
         language: current.language,
         code: current.content,
@@ -376,11 +394,26 @@ export default function App() {
 
     if (!socket.connected) return;
 
+    setDockerRunRequest({
+      id: reqId,
+      filename: current.name,
+    });
+
     socket.emit("code:run", {
       roomId,
       language: current.language,
       code: current.content,
       filename: current.name,
+      mode: runtimeMode,
+    });
+  };
+
+  const handleStopCode = () => {
+    if (!execState.isRunning || execState.isStopping) return;
+
+    setStopRequest({
+      id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      filename: activeFileName || undefined,
       mode: runtimeMode,
     });
   };
@@ -605,21 +638,59 @@ export default function App() {
           <button
             type="button"
             onClick={handleRunCode}
-            disabled={!activeFile}
+            disabled={!activeFile || execState.isRunning}
             style={{
               padding: "6px 12px",
-              backgroundColor: activeFile ? "#16a34a" : "#222733",
-              color: activeFile ? "#ffffff" : "#6b7280",
+              backgroundColor:
+                activeFile && !execState.isRunning ? "#16a34a" : "#222733",
+              color: activeFile && !execState.isRunning ? "#ffffff" : "#6b7280",
               border: "none",
               borderRadius: "6px",
               fontSize: "12px",
               fontWeight: 600,
-              cursor: activeFile ? "pointer" : "not-allowed",
+              cursor:
+                activeFile && !execState.isRunning ? "pointer" : "not-allowed",
               whiteSpace: "nowrap",
               flexShrink: 0,
             }}
           >
             ▶ Run ({runtimeMode.toUpperCase()})
+          </button>
+
+          <button
+            type="button"
+            onClick={handleStopCode}
+            disabled={!execState.isRunning || execState.isStopping}
+            title="Stop running code execution"
+            style={{
+              padding: "6px 12px",
+              backgroundColor: !execState.isRunning
+                ? "#222733"
+                : execState.isStopping
+                ? "#7f1d1d"
+                : "#dc2626",
+              color: !execState.isRunning
+                ? "#6b7280"
+                : execState.isStopping
+                ? "#fecaca"
+                : "#ffffff",
+              border: execState.isStopping
+                ? "1px solid #991b1b"
+                : !execState.isRunning
+                ? "1px solid #2d3546"
+                : "none",
+              borderRadius: "6px",
+              fontSize: "12px",
+              fontWeight: 600,
+              cursor:
+                execState.isRunning && !execState.isStopping
+                  ? "pointer"
+                  : "not-allowed",
+              whiteSpace: "nowrap",
+              flexShrink: 0,
+            }}
+          >
+            {execState.isStopping ? "Stopping..." : "■ Stop"}
           </button>
 
           <button
@@ -941,6 +1012,9 @@ export default function App() {
               runtimeMode={runtimeMode}
               onRuntimeModeChange={setRuntimeMode}
               wasmRunRequest={wasmRunRequest}
+              dockerRunRequest={dockerRunRequest}
+              stopRequest={stopRequest}
+              onExecutionStateChange={handleExecutionStateChange}
             />
           </div>
         </main>
