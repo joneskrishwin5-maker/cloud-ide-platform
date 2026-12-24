@@ -37,7 +37,13 @@ const validateFile = (file) => {
 
 // Health Check
 router.get('/health', (req, res) => {
-  res.json({ status: 'ok' });
+  const isDatabaseConnected = mongoose.connection.readyState === 1;
+
+  res.status(isDatabaseConnected ? 200 : 503).json({
+    status: isDatabaseConnected ? 'ok' : 'error',
+    server: 'running',
+    database: isDatabaseConnected ? 'connected' : 'disconnected',
+  });
 });
 
 // Create Room
