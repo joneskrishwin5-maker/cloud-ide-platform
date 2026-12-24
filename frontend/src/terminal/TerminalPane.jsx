@@ -72,10 +72,11 @@ export default function TerminalPane({
       fontSize: 13,
       fontFamily: "'Cascadia Code', 'Fira Code', Consolas, monospace",
       theme: {
-        background: '#181818',
-        foreground: '#e4e4e7',
+        background: '#000000',
+        foreground: '#f4f4f5',
         cursor: '#38bdf8',
-        selectionBackground: 'rgba(56, 189, 248, 0.25)',
+        cursorAccent: '#000000',
+        selectionBackground: 'rgba(56, 189, 248, 0.28)',
       },
       convertEol: true,
     });
@@ -425,8 +426,8 @@ export default function TerminalPane({
         flexDirection: 'column',
         height: '100%',
         width: '100%',
-        backgroundColor: '#181818',
-        color: '#e4e4e7',
+        backgroundColor: '#000000',
+        color: '#f4f4f5',
         fontFamily: 'system-ui, -apple-system, sans-serif',
       }}
     >
@@ -437,14 +438,14 @@ export default function TerminalPane({
           alignItems: 'center',
           justifyContent: 'space-between',
           padding: '6px 12px',
-          backgroundColor: '#202022',
-          borderBottom: '1px solid #2e2e32',
+          backgroundColor: '#000000',
+          borderBottom: '1px solid #27272a',
           fontSize: '12px',
           flexShrink: 0,
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-          <span style={{ fontWeight: 600, letterSpacing: '0.04em' }}>
+          <span style={{ fontWeight: 600, letterSpacing: '0.04em', color: '#ffffff' }}>
             TERMINAL
           </span>
           <span
@@ -456,8 +457,8 @@ export default function TerminalPane({
               borderRadius: '999px',
               fontSize: '11px',
               backgroundColor: connected
-                ? 'rgba(34, 197, 94, 0.15)'
-                : 'rgba(239, 68, 68, 0.15)',
+                ? 'rgba(34, 197, 94, 0.16)'
+                : 'rgba(239, 68, 68, 0.16)',
               color: connected ? '#4ade80' : '#f87171',
             }}
           >
@@ -493,10 +494,10 @@ export default function TerminalPane({
           <div
             style={{
               display: 'inline-flex',
-              backgroundColor: '#141416',
+              backgroundColor: '#000000',
               borderRadius: '4px',
               padding: '2px',
-              border: '1px solid #2e2e32',
+              border: '1px solid #27272a',
             }}
           >
             {['wasm', 'docker'].map((mode) => (
@@ -514,7 +515,7 @@ export default function TerminalPane({
                   cursor: 'pointer',
                   backgroundColor:
                     runtimeMode === mode ? '#0284c7' : 'transparent',
-                  color: runtimeMode === mode ? '#ffffff' : '#a1a1aa',
+                  color: runtimeMode === mode ? '#ffffff' : '#d4d4d8',
                 }}
               >
                 {mode}
@@ -525,27 +526,27 @@ export default function TerminalPane({
 
         {/* Telemetry & Actions */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-          <span style={{ color: '#a1a1aa' }}>
+          <span style={{ color: '#d4d4d8' }}>
             RAM:{' '}
             {stats.mode === 'wasm' || stats.memMB === null
               ? '--'
               : `${stats.memMB}/${stats.memLimitMB} MB`}
           </span>
-          <span style={{ color: '#a1a1aa' }}>
+          <span style={{ color: '#d4d4d8' }}>
             CPU: {stats.mode === 'wasm' ? '--' : `${stats.cpu}%`}
           </span>
           {stats.execTimeMs !== null && (
             <span style={{ color: '#38bdf8' }}>Exec: {stats.execTimeMs} ms</span>
           )}
-          <span style={{ color: '#a1a1aa' }}>
+          <span style={{ color: '#d4d4d8' }}>
             Ping: {latencyMs !== null ? `${latencyMs} ms` : '--'}
           </span>
           <button
             type="button"
             onClick={handleClear}
             style={{
-              backgroundColor: '#27272a',
-              color: '#e4e4e7',
+              backgroundColor: '#000000',
+              color: '#f4f4f5',
               border: '1px solid #3f3f46',
               borderRadius: '4px',
               padding: '2px 8px',
@@ -564,6 +565,7 @@ export default function TerminalPane({
         style={{
           flex: 1,
           width: '100%',
+          backgroundColor: '#000000',
           padding: '6px 8px',
           overflow: 'hidden',
         }}
