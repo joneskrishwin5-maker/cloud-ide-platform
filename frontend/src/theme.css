@@ -1,0 +1,73 @@
+/* Pure-black workspace theme tokens (Week 4 - Lead) */
+:root {
+  color-scheme: dark;
+
+  --bg-canvas: #000000;
+  --bg-sidebar: #050505;
+  --bg-panel: #0a0a0a;
+  --bg-control: #111111;
+  --bg-control-hover: #18181b;
+
+  --border-subtle: #1f1f1f;
+  --border-default: #27272a;
+  --border-strong: #3f3f46;
+
+  --text-primary: #f4f4f5;
+  --text-secondary: #d4d4d8;
+  --text-muted: #a1a1aa;
+
+  --accent: #38bdf8;
+  --accent-solid: #0284c7;
+  --success: #4ade80;
+  --danger: #f87171;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+}
+
+/* Slim dark scrollbars (Firefox + Chromium/Edge) */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #27272a #000000;
+}
+
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+*::-webkit-scrollbar-track {
+  background: var(--bg-canvas);
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: var(--border-default);
+  border-radius: 999px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background-color: var(--border-strong);
+}
+
+/* Hover-only delete button for file sidebar rows */
+.file-row .file-delete-btn {
+  opacity: 0;
+  transition: opacity 120ms ease, color 120ms ease;
+}
+
+.file-row:hover .file-delete-btn,
+.file-row:focus-within .file-delete-btn {
+  opacity: 1;
+}
