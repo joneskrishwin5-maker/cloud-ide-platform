@@ -451,12 +451,12 @@ export default function App() {
 
   const saveBadgeStyle =
     saveStatus === "Saved"
-      ? { bg: "#152920", color: "#4ade80", border: "#234736" }
+      ? { bg: "#07140d", color: "#4ade80", border: "#166534" }
       : saveStatus === "Unsaved"
-      ? { bg: "#2d2312", color: "#fbbf24", border: "#4d3b1b" }
+      ? { bg: "#1a1204", color: "#fbbf24", border: "#78350f" }
       : saveStatus === "Error"
-      ? { bg: "#2e1619", color: "#f87171", border: "#522329" }
-      : { bg: "#192338", color: "#60a5fa", border: "#273b61" };
+      ? { bg: "#1c070a", color: "#f87171", border: "#7f1d1d" }
+      : { bg: "#07121e", color: "#38bdf8", border: "#075985" };
 
   return (
     <div
@@ -466,8 +466,8 @@ export default function App() {
         height: "100vh",
         width: "100%",
         boxSizing: "border-box",
-        backgroundColor: "#0f1116",
-        color: "#e5e9f0",
+        backgroundColor: "var(--bg-canvas)",
+        color: "var(--text-primary)",
         fontFamily:
           'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
         overflow: "hidden",
@@ -478,8 +478,8 @@ export default function App() {
         style={{
           minHeight: "48px",
           flexShrink: 0,
-          backgroundColor: "#161a22",
-          borderBottom: "1px solid #252b38",
+          backgroundColor: "var(--bg-canvas)",
+          borderBottom: "1px solid var(--border-default)",
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
@@ -512,8 +512,8 @@ export default function App() {
                 width: "9px",
                 height: "9px",
                 borderRadius: "50%",
-                backgroundColor: "#3b82f6",
-                boxShadow: "0 0 8px rgba(59, 130, 246, 0.7)",
+                backgroundColor: "var(--accent)",
+                boxShadow: "0 0 8px rgba(56, 189, 248, 0.55)",
                 flexShrink: 0,
               }}
             />
@@ -522,7 +522,7 @@ export default function App() {
                 fontWeight: 700,
                 fontSize: "14px",
                 letterSpacing: "-0.01em",
-                color: "#f8fafc",
+                color: "#ffffff",
                 whiteSpace: "nowrap",
               }}
             >
@@ -549,9 +549,9 @@ export default function App() {
                 padding: "5px 8px",
                 fontSize: "12px",
                 fontFamily: "monospace",
-                backgroundColor: "#0f1116",
-                color: "#f8fafc",
-                border: "1px solid #2d3546",
+                backgroundColor: "var(--bg-control)",
+                color: "var(--text-primary)",
+                border: "1px solid var(--border-default)",
                 borderRadius: "6px",
                 outline: "none",
               }}
@@ -562,9 +562,9 @@ export default function App() {
                 padding: "5px 10px",
                 fontSize: "12px",
                 fontWeight: 500,
-                backgroundColor: "#212734",
-                color: "#e5e9f0",
-                border: "1px solid #323b4e",
+                backgroundColor: "var(--bg-control)",
+                color: "var(--text-primary)",
+                border: "1px solid var(--border-default)",
                 borderRadius: "6px",
                 cursor: "pointer",
                 whiteSpace: "nowrap",
@@ -579,9 +579,9 @@ export default function App() {
                 padding: "5px 10px",
                 fontSize: "12px",
                 fontWeight: 600,
-                backgroundColor: "#2563eb",
+                backgroundColor: "var(--accent-solid)",
                 color: "#ffffff",
-                border: "none",
+                border: "1px solid #0369a1",
                 borderRadius: "6px",
                 cursor: "pointer",
                 whiteSpace: "nowrap",
@@ -616,9 +616,9 @@ export default function App() {
               fontWeight: 500,
               padding: "3px 9px",
               borderRadius: "999px",
-              backgroundColor: "#142720",
-              color: "#4ade80",
-              border: "1px solid #224437",
+              backgroundColor: "var(--bg-control)",
+              color: "var(--success)",
+              border: "1px solid #166534",
               whiteSpace: "nowrap",
               flexShrink: 0,
             }}
@@ -642,9 +642,14 @@ export default function App() {
             style={{
               padding: "6px 12px",
               backgroundColor:
-                activeFile && !execState.isRunning ? "#16a34a" : "#222733",
-              color: activeFile && !execState.isRunning ? "#ffffff" : "#6b7280",
-              border: "none",
+                activeFile && !execState.isRunning
+                  ? "#16a34a"
+                  : "var(--bg-control)",
+              color: activeFile && !execState.isRunning ? "#ffffff" : "#52525b",
+              border:
+                activeFile && !execState.isRunning
+                  ? "1px solid #16a34a"
+                  : "1px solid var(--border-subtle)",
               borderRadius: "6px",
               fontSize: "12px",
               fontWeight: 600,
@@ -665,20 +670,20 @@ export default function App() {
             style={{
               padding: "6px 12px",
               backgroundColor: !execState.isRunning
-                ? "#222733"
+                ? "var(--bg-control)"
                 : execState.isStopping
-                ? "#7f1d1d"
+                ? "#450a0a"
                 : "#dc2626",
               color: !execState.isRunning
-                ? "#6b7280"
+                ? "#52525b"
                 : execState.isStopping
                 ? "#fecaca"
                 : "#ffffff",
               border: execState.isStopping
                 ? "1px solid #991b1b"
                 : !execState.isRunning
-                ? "1px solid #2d3546"
-                : "none",
+                ? "1px solid var(--border-subtle)"
+                : "1px solid #dc2626",
               borderRadius: "6px",
               fontSize: "12px",
               fontWeight: 600,
@@ -699,9 +704,9 @@ export default function App() {
             title="Open revision history & time-travel replay"
             style={{
               padding: "6px 12px",
-              backgroundColor: "#1e293b",
-              color: "#93c5fd",
-              border: "1px solid #3b82f6",
+              backgroundColor: "var(--bg-control)",
+              color: "var(--accent)",
+              border: "1px solid var(--border-strong)",
               borderRadius: "6px",
               fontSize: "12px",
               fontWeight: 600,
@@ -720,8 +725,8 @@ export default function App() {
         style={{
           minHeight: "34px",
           flexShrink: 0,
-          backgroundColor: "#12161e",
-          borderBottom: "1px solid #222836",
+          backgroundColor: "var(--bg-panel)",
+          borderBottom: "1px solid var(--border-subtle)",
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
@@ -743,7 +748,7 @@ export default function App() {
               fontSize: "11px",
               fontWeight: 600,
               letterSpacing: "0.05em",
-              color: "#7e879b",
+              color: "var(--text-muted)",
               textTransform: "uppercase",
               marginRight: "4px",
               whiteSpace: "nowrap",
@@ -753,7 +758,7 @@ export default function App() {
           </span>
 
           {recentRooms.length === 0 ? (
-            <span style={{ fontSize: "11.5px", color: "#646d82" }}>
+            <span style={{ fontSize: "11.5px", color: "#71717a" }}>
               No recent rooms
             </span>
           ) : (
@@ -773,11 +778,15 @@ export default function App() {
                     fontSize: "11.5px",
                     fontFamily: "monospace",
                     cursor: "pointer",
-                    backgroundColor: isCurrent ? "#1d3557" : "#1a1f2b",
-                    color: isCurrent ? "#93c5fd" : "#cbd5e1",
+                    backgroundColor: isCurrent
+                      ? "var(--bg-control)"
+                      : "var(--bg-canvas)",
+                    color: isCurrent
+                      ? "var(--accent)"
+                      : "var(--text-secondary)",
                     border: isCurrent
-                      ? "1px solid #3b82f6"
-                      : "1px solid #2a3142",
+                      ? "1px solid var(--accent-solid)"
+                      : "1px solid var(--border-default)",
                     whiteSpace: "nowrap",
                   }}
                 >
@@ -811,10 +820,10 @@ export default function App() {
             onClick={handleClearRecentRooms}
             title="Clear past rooms except current room"
             style={{
-              background: "transparent",
-              border: "1px solid #2a3142",
+              background: "var(--bg-control)",
+              border: "1px solid var(--border-default)",
               borderRadius: "5px",
-              color: "#94a3b8",
+              color: "var(--text-muted)",
               fontSize: "11px",
               padding: "2px 8px",
               cursor: "pointer",
@@ -833,8 +842,8 @@ export default function App() {
           style={{
             width: "220px",
             flexShrink: 0,
-            backgroundColor: "#141820",
-            borderRight: "1px solid #242a37",
+            backgroundColor: "var(--bg-sidebar)",
+            borderRight: "1px solid var(--border-subtle)",
             display: "flex",
             flexDirection: "column",
           }}
@@ -842,7 +851,7 @@ export default function App() {
           <div
             style={{
               padding: "10px 12px",
-              borderBottom: "1px solid #222836",
+              borderBottom: "1px solid var(--border-subtle)",
               display: "flex",
               alignItems: "center",
               justifyContent: "space-between",
@@ -853,7 +862,7 @@ export default function App() {
                 fontSize: "11px",
                 fontWeight: 700,
                 letterSpacing: "0.06em",
-                color: "#94a3b8",
+                color: "var(--text-muted)",
                 textTransform: "uppercase",
               }}
             >
@@ -865,9 +874,9 @@ export default function App() {
               style={{
                 padding: "2px 7px",
                 fontSize: "11px",
-                backgroundColor: "#1f2533",
-                color: "#cbd5e1",
-                border: "1px solid #30394d",
+                backgroundColor: "var(--bg-control)",
+                color: "var(--text-secondary)",
+                border: "1px solid var(--border-default)",
                 borderRadius: "4px",
                 cursor: "pointer",
               }}
@@ -881,7 +890,7 @@ export default function App() {
               onSubmit={handleCreateFile}
               style={{
                 padding: "8px",
-                borderBottom: "1px solid #222836",
+                borderBottom: "1px solid var(--border-subtle)",
                 display: "flex",
                 gap: "4px",
               }}
@@ -898,9 +907,9 @@ export default function App() {
                   padding: "4px 6px",
                   fontSize: "11.5px",
                   fontFamily: "monospace",
-                  backgroundColor: "#0f1116",
-                  color: "#f8fafc",
-                  border: "1px solid #334155",
+                  backgroundColor: "var(--bg-control)",
+                  color: "var(--text-primary)",
+                  border: "1px solid var(--border-default)",
                   borderRadius: "4px",
                   outline: "none",
                 }}
@@ -910,9 +919,9 @@ export default function App() {
                 style={{
                   padding: "4px 7px",
                   fontSize: "11px",
-                  backgroundColor: "#2563eb",
-                  color: "#fff",
-                  border: "none",
+                  backgroundColor: "var(--accent-solid)",
+                  color: "#ffffff",
+                  border: "1px solid #0369a1",
                   borderRadius: "4px",
                   cursor: "pointer",
                 }}
@@ -929,6 +938,7 @@ export default function App() {
               return (
                 <div
                   key={file.name}
+                  className="file-row"
                   onClick={() => handleOpenFile(file.name)}
                   onMouseEnter={() => setHoveredFileName(file.name)}
                   onMouseLeave={() => setHoveredFileName(null)}
@@ -936,18 +946,21 @@ export default function App() {
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "space-between",
-                    padding: "6px 8px",
+                    padding: "6px 8px 6px 6px",
                     marginBottom: "2px",
                     borderRadius: "5px",
+                    borderLeft: isActive
+                      ? "2px solid var(--accent)"
+                      : "2px solid transparent",
                     fontSize: "12px",
                     fontFamily: "monospace",
                     cursor: "pointer",
                     backgroundColor: isActive
-                      ? "#1d2a44"
+                      ? "var(--bg-control)"
                       : isHovered
-                      ? "#1b202b"
+                      ? "var(--bg-panel)"
                       : "transparent",
-                    color: isActive ? "#93c5fd" : "#cbd5e1",
+                    color: isActive ? "#ffffff" : "var(--text-secondary)",
                   }}
                 >
                   <span
@@ -961,12 +974,13 @@ export default function App() {
                   </span>
                   <button
                     type="button"
+                    className="file-delete-btn"
                     title={`Delete ${file.name}`}
                     onClick={(e) => handleDeleteFile(e, file.name)}
                     style={{
                       background: "transparent",
                       border: "none",
-                      color: "#94a3b8",
+                      color: "var(--text-muted)",
                       cursor: "pointer",
                       fontSize: "12px",
                       lineHeight: 1,
@@ -1004,7 +1018,7 @@ export default function App() {
             style={{
               height: "230px",
               flexShrink: 0,
-              borderTop: "1px solid #242a37",
+              borderTop: "1px solid var(--border-default)",
             }}
           >
             <TerminalPane
