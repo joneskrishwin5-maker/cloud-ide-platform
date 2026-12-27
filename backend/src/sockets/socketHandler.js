@@ -32,6 +32,15 @@ function leaveCurrentRoom(socket, io) {
 }
 
 function setupSockets(io) {
+  if (
+    containerManager &&
+    typeof containerManager.cleanupOrphanedContainers === 'function'
+  ) {
+    Promise.resolve(containerManager.cleanupOrphanedContainers()).catch((err) => {
+      console.warn('Orphaned sandbox cleanup failed:', err.message);
+    });
+  }
+
   io.on('connection', (socket) => {
     console.log(`User connected: ${socket.id}`);
 

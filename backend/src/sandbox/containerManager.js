@@ -6,6 +6,8 @@ const Docker = require('dockerode');
 const SANDBOX_IMAGE = process.env.SANDBOX_IMAGE || 'cloud-ide-sandbox';
 const SANDBOX_USER = 'sandbox';
 const SANDBOX_WORKDIR = '/workspace';
+const SANDBOX_LABEL_KEY = 'cloud-ide.sandbox';
+const SANDBOX_LABEL_VALUE = 'true';
 
 const MEMORY_LIMIT_BYTES = 256 * 1024 * 1024; // 256 MB
 const NANO_CPUS = 500000000; // 0.5 CPU
@@ -218,7 +220,7 @@ async function createHardenedContainer(roomId, containerName) {
     OpenStdin: true,
     WorkingDir: SANDBOX_WORKDIR,
     Labels: {
-      'cloud-ide.sandbox': 'true',
+      [SANDBOX_LABEL_KEY]: SANDBOX_LABEL_VALUE,
       'cloud-ide.roomId': roomId,
     },
     HostConfig: {
@@ -277,7 +279,7 @@ async function startContainerInternal(roomId) {
     await container.start();
   } catch (err) {
     if (container) {
-      await safeForceRemove(container).catch(() => {});
+      await safeForceRemove(container).catch(() => { });
     }
     const wrapped = new Error(
       `Failed to start sandbox container for room "${roomId}": ${err.message}`
@@ -517,7 +519,7 @@ function parseContainerStats(stats, startedAt) {
       : 0;
   const preCpuTotal =
     preCpuStats.cpu_usage &&
-    typeof preCpuStats.cpu_usage.total_usage === 'number'
+      typeof preCpuStats.cpu_usage.total_usage === 'number'
       ? preCpuStats.cpu_usage.total_usage
       : 0;
   const systemCpu =
@@ -566,24 +568,37 @@ async function sampleContainerStats(container, startedAt) {
 }
 
 /**
+ * Checks whether an error indicates the Docker daemon is stopped or unreachable.
+ *
+ * @param {unknown} err
+ * @returns {boolean}
+ */
+function isDaemonUnavailableError(err) {
+  const code = err && typeof err === 'object' ? err.code : undefined;
+  const message =
+    err instanceof Error ? err.message : String(err || '');
+
+  return Boolean(
+    code === 'ENOENT' ||
+      code === 'ECONNREFUSED' ||
+      code === 'EACCES' ||
+      /ENOENT|ECONNREFUSED|EACCES|docker_engine|docker\.sock/i.test(message)
+  );
+}
+
+/**
  * Formats Docker daemon/image errors into clear user-facing terminal messages.
  *
  * @param {unknown} err
  * @returns {string}
  */
 function formatSandboxError(err) {
-  const code = err && typeof err === 'object' ? err.code : undefined;
   const statusCode =
     err && typeof err === 'object' ? err.statusCode : undefined;
   const message =
     err instanceof Error ? err.message : String(err || 'Unknown Docker error');
 
-  if (
-    code === 'ENOENT' ||
-    code === 'ECONNREFUSED' ||
-    code === 'EACCES' ||
-    /ENOENT|ECONNREFUSED|docker_engine|docker\.sock/i.test(message)
-  ) {
+  if (isDaemonUnavailableError(err)) {
     return `Docker sandbox unavailable: Docker daemon is not running or unreachable (${message}).`;
   }
 
@@ -619,11 +634,11 @@ async function executeCode(options = {}) {
     onExit,
   } = options || {};
 
-  const emitStdout = typeof onStdout === 'function' ? onStdout : () => {};
-  const emitStderr = typeof onStderr === 'function' ? onStderr : () => {};
+  const emitStdout = typeof onStdout === 'function' ? onStdout : () => { };
+  const emitStderr = typeof onStderr === 'function' ? onStderr : () => { };
   const emitTelemetry =
-    typeof onTelemetry === 'function' ? onTelemetry : () => {};
-  const rawOnExit = typeof onExit === 'function' ? onExit : () => {};
+    typeof onTelemetry === 'function' ? onTelemetry : () => { };
+  const rawOnExit = typeof onExit === 'function' ? onExit : () => { };
 
   let exitCalled = false;
   const emitExitOnce = (codeToEmit) => {
@@ -943,10 +958,77 @@ async function stopExecution(roomId) {
 
   const cancelResult = record.cancel();
   if (record.done) {
-    await record.done.catch(() => {});
+    await record.done.catch(() => { });
   }
 
   return cancelResult;
+}
+
+/**
+ * Finds and force-removes leftover sandbox containers labeled `cloud-ide.sandbox=true`
+ * (e.g., from a previous server crash or restart). Skips containers currently tracked
+ * in `activeContainers` and safely ignores Docker-off errors so startup never crashes.
+ *
+ * @returns {Promise<{ found: number, removed: number, failed: Array<{ containerId: string, error: string }>, skipped: boolean, error?: string }>}
+ */
+async function cleanupOrphanedContainers() {
+  let containers;
+  try {
+    containers = await docker.listContainers({
+      all: true,
+      filters: {
+        label: [`${SANDBOX_LABEL_KEY}=${SANDBOX_LABEL_VALUE}`],
+      },
+    });
+  } catch (err) {
+    const message = formatSandboxError(err);
+    console.warn(`[containerManager] Skipping orphan container cleanup: ${message}`);
+    return {
+      found: 0,
+      removed: 0,
+      failed: [],
+      skipped: true,
+      error: message,
+    };
+  }
+
+  const trackedIds = new Set(
+    Array.from(activeContainers.values()).map((entry) => entry.containerId)
+  );
+  const orphans = (Array.isArray(containers) ? containers : []).filter(
+    (info) => info && info.Id && !trackedIds.has(info.Id)
+  );
+
+  let removed = 0;
+  const failed = [];
+
+  for (const info of orphans) {
+    try {
+      const didRemove = await safeForceRemove(docker.getContainer(info.Id));
+      if (didRemove) {
+        removed += 1;
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      failed.push({ containerId: info.Id, error: message });
+      console.error(
+        `[containerManager] Failed to remove orphan container "${info.Id}": ${message}`
+      );
+    }
+  }
+
+  if (removed > 0) {
+    console.log(
+      `[containerManager] Cleaned up ${removed} orphaned sandbox container(s)`
+    );
+  }
+
+  return {
+    found: orphans.length,
+    removed,
+    failed,
+    skipped: false,
+  };
 }
 
 const cancelExecution = stopExecution;
@@ -960,6 +1042,7 @@ module.exports = {
   listContainers,
   getQueueStatus,
   cleanupAll,
+  cleanupOrphanedContainers,
   executeCode,
   stopExecution,
   cancelExecution,
