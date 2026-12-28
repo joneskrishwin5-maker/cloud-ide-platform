@@ -1,5 +1,7 @@
-const API_BASE_URL =
-  import.meta.env.VITE_API_URL || 'http://localhost:5000/api/rooms';
+const BACKEND_URL = (
+  import.meta.env.VITE_BACKEND_URL?.trim() || 'http://localhost:5000'
+).replace(/\/+$/, '');
+const API_BASE_URL = `${BACKEND_URL}/api/rooms`;
 
 async function request(url, options = {}) {
   const response = await fetch(url, {

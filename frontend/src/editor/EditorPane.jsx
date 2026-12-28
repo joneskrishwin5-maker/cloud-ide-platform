@@ -1,5 +1,22 @@
 import Editor from "@monaco-editor/react";
 
+function handleEditorWillMount(monaco) {
+  monaco.editor.defineTheme("pure-black", {
+    base: "vs-dark",
+    inherit: true,
+    rules: [],
+    colors: {
+      "editor.background": "#000000",
+      "editorGutter.background": "#000000",
+      "editor.lineHighlightBackground": "#0a0a0a",
+      "editorLineNumber.foreground": "#52525b",
+      "editorLineNumber.activeForeground": "#a1a1aa",
+      "editor.selectionBackground": "#0284c755",
+      "editorCursor.foreground": "#38bdf8",
+    },
+  });
+}
+
 export default function EditorPane({
   openFiles = [],
   activeFile,
@@ -8,7 +25,9 @@ export default function EditorPane({
   onCloseTab,
   onCodeChange,
 }) {
-  const dirtySet = new Set(Array.isArray(dirtyFiles) ? dirtyFiles : Array.from(dirtyFiles || []));
+  const dirtySet = new Set(
+    Array.isArray(dirtyFiles) ? dirtyFiles : Array.from(dirtyFiles || [])
+  );
 
   if (!activeFile) {
     return (
@@ -21,9 +40,10 @@ export default function EditorPane({
           alignItems: "center",
           justifyContent: "center",
           gap: "8px",
-          backgroundColor: "#14171f",
-          color: "#8b93a7",
-          fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+          backgroundColor: "var(--bg-canvas)",
+          color: "var(--text-muted)",
+          fontFamily:
+            "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
           fontSize: "13px",
         }}
       >
@@ -31,8 +51,8 @@ export default function EditorPane({
           style={{
             padding: "10px 16px",
             borderRadius: "8px",
-            border: "1px dashed #2a3040",
-            backgroundColor: "#191d27",
+            border: "1px dashed var(--border-default)",
+            backgroundColor: "var(--bg-panel)",
           }}
         >
           Select a file from Explorer to open a tab
@@ -49,9 +69,10 @@ export default function EditorPane({
         display: "flex",
         flexDirection: "column",
         height: "100%",
-        backgroundColor: "#14171f",
-        color: "#e2e6ef",
-        fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+        backgroundColor: "var(--bg-canvas)",
+        color: "var(--text-primary)",
+        fontFamily:
+          "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
       }}
     >
       {/* Multi-file Tabs */}
@@ -59,8 +80,8 @@ export default function EditorPane({
         style={{
           display: "flex",
           alignItems: "center",
-          backgroundColor: "#191d27",
-          borderBottom: "1px solid #262c3a",
+          backgroundColor: "var(--bg-panel)",
+          borderBottom: "1px solid var(--border-default)",
           overflowX: "auto",
           minHeight: "38px",
         }}
@@ -79,10 +100,14 @@ export default function EditorPane({
                 gap: "8px",
                 padding: "8px 12px",
                 cursor: "pointer",
-                backgroundColor: isActive ? "#1e222d" : "transparent",
-                color: isActive ? "#ffffff" : "#9aa3b8",
-                borderRight: "1px solid #262c3a",
-                borderTop: isActive ? "2px solid #3b82f6" : "2px solid transparent",
+                backgroundColor: isActive ? "var(--bg-canvas)" : "transparent",
+                color: isActive ? "#ffffff" : "var(--text-muted)",
+                borderRight: isActive
+                  ? "1px solid var(--border-default)"
+                  : "1px solid var(--border-subtle)",
+                borderTop: isActive
+                  ? "2px solid var(--accent)"
+                  : "2px solid transparent",
                 fontSize: "12.5px",
                 transition: "background-color 0.15s ease, color 0.15s ease",
                 whiteSpace: "nowrap",
@@ -96,7 +121,7 @@ export default function EditorPane({
                     width: "7px",
                     height: "7px",
                     borderRadius: "50%",
-                    backgroundColor: "#f59e0b",
+                    backgroundColor: "#fbbf24",
                     display: "inline-block",
                   }}
                 />
@@ -112,7 +137,7 @@ export default function EditorPane({
                   background: "transparent",
                   border: "none",
                   borderRadius: "4px",
-                  color: "#9aa3b8",
+                  color: "var(--text-muted)",
                   cursor: "pointer",
                   fontSize: "14px",
                   lineHeight: 1,
@@ -131,10 +156,10 @@ export default function EditorPane({
             padding: "0 12px",
             fontSize: "11px",
             letterSpacing: "0.06em",
-            color: "#8b93a7",
-            backgroundColor: "#14171f",
-            borderLeft: "1px solid #262c3a",
-            height: "100%",
+            color: "var(--text-muted)",
+            backgroundColor: "var(--bg-panel)",
+            borderLeft: "1px solid var(--border-default)",
+            alignSelf: "stretch",
             display: "flex",
             alignItems: "center",
             textTransform: "uppercase",
@@ -148,7 +173,8 @@ export default function EditorPane({
       <div style={{ flex: 1, minHeight: 0, overflow: "hidden" }}>
         <Editor
           height="100%"
-          theme="vs-dark"
+          theme="pure-black"
+          beforeMount={handleEditorWillMount}
           path={activeFile.name}
           language={activeFile.language}
           value={activeFile.content}
@@ -171,14 +197,16 @@ export default function EditorPane({
           justifyContent: "space-between",
           alignItems: "center",
           padding: "5px 12px",
-          backgroundColor: "#1d4ed8",
-          color: "#ffffff",
+          backgroundColor: "var(--bg-sidebar)",
+          color: "var(--text-secondary)",
           fontSize: "11.5px",
-          borderTop: "1px solid #2563eb",
+          borderTop: "1px solid var(--border-default)",
         }}
       >
-        <span style={{ fontWeight: 500 }}>{activeFile.name}</span>
-        <span>
+        <span style={{ fontWeight: 500, color: "var(--accent)" }}>
+          {activeFile.name}
+        </span>
+        <span style={{ color: "var(--text-muted)" }}>
           Lines: {lineCount} | {String(activeFile.language || "").toUpperCase()}
         </span>
       </div>
