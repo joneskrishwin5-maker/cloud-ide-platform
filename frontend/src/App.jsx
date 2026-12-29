@@ -85,6 +85,7 @@ export default function App() {
   const [hoveredFileName, setHoveredFileName] = useState(null);
 
   const [onlineUsers, setOnlineUsers] = useState([]);
+  const [socketConnected, setSocketConnected] = useState(socket.connected);
   const [runtimeMode, setRuntimeMode] = useState("docker");
   const [wasmRunRequest, setWasmRunRequest] = useState(null);
   const [dockerRunRequest, setDockerRunRequest] = useState(null);
@@ -177,8 +178,16 @@ export default function App() {
   }, [roomId, loadRoomAndJoin]);
 
   useEffect(() => {
+    setSocketConnected(socket.connected);
+
     const handleConnect = () => {
+      setSocketConnected(true);
       socket.emit("room:join", { roomId, username: "Developer" });
+    };
+
+    const handleDisconnect = () => {
+      setSocketConnected(false);
+      setOnlineUsers([]);
     };
 
     const handleCodeUpdate = ({ fileName, content, senderId } = {}) => {
@@ -200,12 +209,16 @@ export default function App() {
     };
 
     socket.on("connect", handleConnect);
+    socket.on("disconnect", handleDisconnect);
+    socket.on("connect_error", handleDisconnect);
     socket.on("code:update", handleCodeUpdate);
     socket.on("room:users", handleRoomUsers);
     socket.on("runtime:mode", handleRuntimeMode);
 
     return () => {
       socket.off("connect", handleConnect);
+      socket.off("disconnect", handleDisconnect);
+      socket.off("connect_error", handleDisconnect);
       socket.off("code:update", handleCodeUpdate);
       socket.off("room:users", handleRoomUsers);
       socket.off("runtime:mode", handleRuntimeMode);
@@ -616,14 +629,20 @@ export default function App() {
               fontWeight: 500,
               padding: "3px 9px",
               borderRadius: "999px",
-              backgroundColor: "var(--bg-control)",
-              color: "var(--success)",
-              border: "1px solid #166534",
+              backgroundColor: socketConnected
+                ? "var(--bg-control)"
+                : "#1c070a",
+              color: socketConnected ? "var(--success)" : "var(--danger)",
+              border: socketConnected
+                ? "1px solid #166534"
+                : "1px solid #7f1d1d",
               whiteSpace: "nowrap",
               flexShrink: 0,
             }}
           >
-            {onlineUsers.length || 1} online • {roomStatus}
+            {socketConnected
+              ? `${onlineUsers.length || 1} online • ${roomStatus}`
+              : `Offline • ${roomStatus}`}
           </span>
         </div>
 
